@@ -1,6 +1,7 @@
 import { $, $$, esc, api, debounce, openModal, toast, confirmDialog, tagColor } from './ui.js';
 import { icon } from './icons.js';
-import { SOURCE_TYPES, FIELD_DEFS, ROLES, ROLE_KEYS, sourceTypeFor, missingInfo, tipsFor } from './types.js';
+import { SOURCE_TYPES, FIELD_DEFS, ROLES, ROLE_KEYS, sourceTypeFor, missingInfo, checkList, tipsFor } from './types.js';
+import { trustOf } from './audit.js';
 import { state, active, project, addItems, replaceItem, removeItems, findDuplicate, allTags } from './store.js';
 import { formatBibliography } from './formatter.js';
 import { openCiteButton } from './citebutton.js';
@@ -35,6 +36,11 @@ function groupContributors(list) {
 
 const todayParts = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()]; };
 
+// The label beside each field: where its value came from and how far to trust it
+const FS_LABEL = { found: 'Found', check: 'Check', guess: 'Unsure', missing: 'Missing', empty: 'Empty', edited: 'Edited' };
+const SOURCE_LINE = { URL: 'Guessed from the link', Webpage: 'Read from the page', PDF: 'Read from the PDF', 'Web archive': 'Read from an archived copy', Manual: 'Entered by hand', Imported: 'Imported', 'AI chat': 'From the chat link', 'book search': 'Found in a book database', 'legal citation': 'Read from your citation', 'legal database': 'Found in the legal database' };
+const hasValue = v => v != null && v !== '' && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !v['date-parts']?.[0]?.[0] && !v.literal);
+
 export function openEditor({ item = {}, isNew = false, source, warnings = [], projectId = state.activeId, onSaved } = {}) {
   const w = JSON.parse(JSON.stringify(item));
   if (!w.type) w.type = 'webpage';
@@ -44,6 +50,9 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
   if (!contributors.length) contributors.push({ role: 'author', org: false, given: '', family: '', literal: '', suffix: '' });
   let showMore = false;
   let dirty = false;
+  // Fields the server couldn't confirm, and fields changed here
+  const unsure = new Set(w._unsure || []);
+  const edited = new Set();
   const p = project(projectId) || active();
 
   const m = openModal({ title: isNew ? 'Add citation' : 'Edit citation', wide: true, body: '<div></div>', foot: '<div></div>' });
@@ -63,13 +72,13 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
     const extras = [...t.extra, ...extraWithValues];
 
     m.body.innerHTML = `
-      ${source ? `<div class="notice ${warnings.length ? 'warn' : 'ok'}">${icon(warnings.length ? 'alert' : 'check')}<div>${warnings.length ? warnings.map(esc).join('<br>') : `${{ URL: 'Guessed from the link', Webpage: 'Read from the page', PDF: 'Read from the PDF', Manual: 'Entered by hand' }[source] || `Found via <b>${esc(source)}</b>`}. Check the details.`}${source === 'URL' || source === 'Web archive' ? `<br><button class="link" data-open-cite-button style="margin-top:6px">${icon('quote')} Use the Cite button instead</button>` : ''}</div></div>` : ''}
+      ${warnings.length ? `<div class="notice warn">${icon('alert')}<div>${warnings.map(esc).join('<br>')}${source === 'URL' || source === 'Web archive' ? `<br><button class="link" data-open-cite-button style="margin-top:6px">${icon('quote')} Use the Cite button instead</button>` : ''}</div></div>` : ''}
       <div class="preview-box">
         <div class="lbl"><span>Preview · ${esc(p.styleTitle || p.style)}</span><span class="pv-status"></span></div>
         <div class="csl pv-html ${state.citeFont === 'sans' ? 'sans' : ''}"><span style="color:var(--muted)">Generating…</span></div>
         <div class="intext pv-intext"></div>
       </div>
-      ${missing.size ? `<div class="notice warn">${icon('alert')}<div>This citation might be missing: <b>${[...missing].map(esc).join(', ')}</b>. Add it if you can find it.</div></div>` : ''}
+      <div class="fs-summary" data-fs-summary></div>
       <div class="type-select-row">
         <label for="ed-type" style="font-weight:600;font-size:13px;white-space:nowrap">Source type</label>
         <select class="select" id="ed-type">${SOURCE_TYPES.map(s => `<option value="${s.id}" ${s.id === t.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
@@ -77,7 +86,7 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
       ${tipsFor(w, p.style).map(tip => `<div class="tip">${icon('info')}<span>${esc(tip)}</span></div>`).join('')}
 
       <div class="form-section">
-        <h3><span>Contributors ${missing.has('Author') ? '<span class="req" style="color:var(--warn);text-transform:none;letter-spacing:0">· missing</span>' : ''}</span></h3>
+        <h3><span style="display:inline-flex;align-items:center;gap:8px">Contributors <span data-fs-author></span></span></h3>
         <div class="contribs">${contributors.map((c, i) => contribRow(c, i)).join('')}</div>
         <div style="display:flex;gap:8px">
           <button class="btn btn-sm" data-add-person>${icon('user')} Add person</button>
@@ -92,7 +101,7 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
 
       <div class="form-section">
         <button class="more-toggle" data-more>${icon(showMore ? 'chevronDown' : 'chevronRight')} ${showMore ? 'Fewer fields' : `More fields (${extras.length})`}</button>
-        ${showMore ? `<div class="grid" style="margin-top:12px">${extras.map(f => fieldHtml(f, label(f), false)).join('')}</div>` : ''}
+        ${showMore ? `<div class="grid extras" style="margin-top:12px">${extras.map(f => fieldHtml(f, label(f), false)).join('')}</div>` : ''}
       </div>
 
       <div class="form-section">
@@ -111,7 +120,87 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
       <button class="btn" data-cancel>Cancel</button>
       <button class="btn btn-primary" data-save>${icon('check')} ${isNew ? `Save to ${esc(truncate(p.name, 26))}` : 'Save changes'}</button>`;
     bind();
+    paint();
     preview();
+  }
+
+  // Each field's state: found / check / guess / missing / empty / edited (null: typed by hand)
+  function states() {
+    const full = { ...w, ...groupContributors(contributors) };
+    const t = sourceTypeFor(full);
+    const missing = new Set(missingInfo(full));
+    const label = f => (f === 'author' ? 'Author' : t.labels?.[f] || (f === 'container-title' && t.container) || FIELD_DEFS[f]?.label || f);
+    const checks = new Map(checkList(full).map(c => [c.field, c.msg]));
+    const src = w._source || 'Manual';
+    const trust = w._checked ? 'checked' : trustOf(src);
+    const from = src === 'book search' ? 'a book database' : src === 'legal citation' ? 'your citation' : src === 'legal database' ? 'the legal database' : src;
+    const out = new Map();
+    for (const f of new Set(['author', ...t.fields, ...t.extra, ...Object.keys(FIELD_DEFS)])) {
+      const v = f === 'author' ? ROLE_KEYS.some(r => full[r]?.length) : full[f];
+      let st = null, tip = '';
+      if (!hasValue(v)) {
+        if (missing.has(label(f))) { st = 'missing'; tip = 'Needed for this kind of source. Add it if you can find it.'; }
+        else { st = 'empty'; tip = 'Nothing here. That’s fine if the source doesn’t show it.'; }
+      } else if (edited.has(f)) { st = 'edited'; tip = 'You changed this.'; }
+      else if (checks.has(f)) { st = 'check'; tip = checks.get(f); }
+      else if (f === 'accessed' && src !== 'Manual') { st = 'found'; tip = 'The day you looked it up.'; }
+      else if (f === 'URL' && src !== 'Manual') { st = 'found'; tip = 'The link you gave.'; }
+      else if (unsure.has(f) || trust === 'guess') {
+        st = 'guess';
+        tip = src === 'URL' ? 'Guessed from the link. Check it against the source.'
+          : f === 'issued' ? (src === 'Web archive' ? 'From an archived copy, which may be older than the page. Check the date on the page.' : 'Read from the page’s text, not its details. Check the date on the page.')
+          : f === 'author' ? 'Taken from the page’s byline or the organisation behind the site. Check who wrote it.'
+          : 'Couldn’t confirm this. Check it against the source.';
+      } else if (trust === 'found') { st = 'found'; tip = `From ${from}. Should be right.`; }
+      else if (trust === 'checked') { st = 'found'; tip = 'You checked this.'; }
+      else if (trust === 'check') { st = 'check'; tip = src === 'PDF' ? 'Read from the PDF. Usually right, but give it a look.' : src === 'Web archive' ? 'Read from an archived copy of the page. Give it a look.' : 'Read from the page. Usually right, but give it a look.'; }
+      out.set(f, { st, tip, text: st === 'found' && trust === 'checked' && !edited.has(f) ? 'Checked' : FS_LABEL[st] });
+    }
+    return out;
+  }
+
+  function badge(el, s, hideEmpty) {
+    if (!el) return;
+    if (!s?.st || (hideEmpty && s.st === 'empty')) { el.className = ''; el.textContent = ''; el.removeAttribute('title'); return; }
+    el.className = `fs fs-${s.st}`;
+    el.textContent = s.text;
+    el.title = s.tip;
+  }
+
+  function paint() {
+    const all = states();
+    const shown = new Set(['author']);
+    $$('[data-field]', m.body).forEach(el => {
+      const f = el.dataset.field, s = all.get(f) || {};
+      el.classList.remove('st-found', 'st-check', 'st-guess', 'st-missing', 'st-empty', 'st-edited');
+      el.classList.toggle('missing', s.st === 'missing');
+      if (s.st) el.classList.add(`st-${s.st}`);
+      const inExtras = !!el.closest('.extras');
+      if (!inExtras) shown.add(f);
+      badge($('[data-fs]', el), s, inExtras);
+    });
+    const a = all.get('author');
+    badge($('[data-fs-author]', m.body), a, false);
+    const cb = $('.contribs', m.body);
+    if (cb) { cb.classList.remove('st-check', 'st-guess'); if (a?.st === 'check' || a?.st === 'guess') cb.classList.add(`st-${a.st}`); }
+    // One line at the top: where the details came from, and how many need a look
+    const count = { found: 0, check: 0, guess: 0, missing: 0 };
+    for (const f of shown) { const st = all.get(f)?.st; if (st in count) count[st]++; }
+    const words = { found: 'found', check: 'to check', guess: 'unsure', missing: 'missing' };
+    const box = $('[data-fs-summary]', m.body);
+    if (box) {
+      const src = w._source || 'Manual';
+      const line = SOURCE_LINE[src] || `Found via ${src}`;
+      const chips = Object.entries(count).filter(([, n]) => n).map(([st, n]) => `<button type="button" class="fs fs-${st}" data-jump="${st}" tabindex="-1" title="Go to the first one">${n} ${words[st]}</button>`).join('');
+      box.innerHTML = `<span>${esc(line)}${chips ? ':' : ''}</span>${chips}`;
+      $$('[data-jump]', box).forEach(btn => btn.onclick = () => {
+        const st = btn.dataset.jump;
+        const target = st === all.get('author')?.st ? $('.contribs', m.body) : $(`.field.st-${st}`, m.body);
+        if (!target) return;
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        $('input, select, textarea', target)?.focus({ preventScroll: true });
+      });
+    }
   }
 
   function contribRow(c, i) {
@@ -130,7 +219,7 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
     if (def.kind === 'date') {
       const parts = w[f]?.['date-parts']?.[0] || [];
       const [y, mo, d] = parts;
-      return `<div class="${cls}" data-field="${f}"><label>${esc(label)}${missing ? ' <span class="req">missing</span>' : ''}</label>
+      return `<div class="${cls}" data-field="${f}"><label>${esc(label)} <span data-fs></span></label>
         <div class="date-row">
           <input class="input" data-date="${f}" data-part="2" placeholder="Day" inputmode="numeric" maxlength="2" value="${d ?? ''}" aria-label="${esc(label)} day">
           <select class="select" data-date="${f}" data-part="1" aria-label="${esc(label)} month"><option value="">Month</option>${MONTHS.map((mn, i) => `<option value="${i + 1}" ${mo === i + 1 ? 'selected' : ''}>${mn}</option>`).join('')}</select>
@@ -139,13 +228,13 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
         </div></div>`;
     }
     const v = w[f] == null ? '' : String(w[f]);
-    if (def.kind === 'textarea') return `<div class="${cls}" data-field="${f}"><label for="f-${f}">${esc(label)}</label><textarea class="input" id="f-${f}" data-f="${f}" rows="3">${esc(v)}</textarea></div>`;
+    if (def.kind === 'textarea') return `<div class="${cls}" data-field="${f}"><label for="f-${f}">${esc(label)} <span data-fs></span></label><textarea class="input" id="f-${f}" data-f="${f}" rows="3">${esc(v)}</textarea></div>`;
     const caseTools = f === 'title' ? `<span class="case-tools">
         <button type="button" class="case-btn" data-case="sentence" title="APA, Harvard, Vancouver: only the first word and names capitalised">Sentence case</button>
         <button type="button" class="case-btn" data-case="title" title="Capitalise Major Words">Title Case</button>
         ${w._titleAsPublished && w._titleAsPublished !== w.title ? '<button type="button" class="case-btn" data-case="original" title="Exactly as the source wrote it">As published</button>' : ''}
       </span>` : '';
-    return `<div class="${cls}" data-field="${f}"><label for="f-${f}">${esc(label)}${missing ? ' <span class="req">missing</span>' : ''}${caseTools}</label><input class="input" id="f-${f}" data-f="${f}" value="${esc(v)}" placeholder="${esc(def.placeholder || '')}"></div>`;
+    return `<div class="${cls}" data-field="${f}"><label for="f-${f}">${esc(label)} <span data-fs></span>${caseTools}</label><input class="input" id="f-${f}" data-f="${f}" value="${esc(v)}" placeholder="${esc(def.placeholder || '')}"></div>`;
   }
 
   // Title Case for the "Title Case" button (CSL styles like MLA do this themselves)
@@ -173,6 +262,7 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
     }
     if (!w._titleAsPublished) w._titleAsPublished = current;
     w.title = input.value;
+    edited.add('title');
     changed();
   }
 
@@ -190,7 +280,7 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
       for (const [k, v] of Object.entries(nt.preset || {})) if (!w[k]) w[k] = v;
       changed(); render();
     };
-    $$('[data-f]', b).forEach(el => el.oninput = () => { const v = el.value; if (v.trim()) w[el.dataset.f] = v; else delete w[el.dataset.f]; changed(); });
+    $$('[data-f]', b).forEach(el => el.oninput = () => { const v = el.value; if (v.trim()) w[el.dataset.f] = v; else delete w[el.dataset.f]; edited.add(el.dataset.f); changed(); });
     $$('[data-date]', b).forEach(el => el.oninput = el.onchange = () => {
       const f = el.dataset.date;
       const vals = [0, 1, 2].map(i => $(`[data-date="${f}"][data-part="${i}"]`, b).value.trim());
@@ -200,10 +290,11 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
         if (mo) { parts.push(mo); if (d) parts.push(d); }
         w[f] = { 'date-parts': [parts] };
       }
+      edited.add(f);
       changed();
     });
-    $$('[data-today]', b).forEach(el => el.onclick = () => { w[el.dataset.today] = { 'date-parts': [todayParts()] }; changed(); render(); });
-    $$('[data-c]', b).forEach(el => el.oninput = el.onchange = () => { contributors[+el.dataset.c][el.dataset.k] = el.value; changed(); });
+    $$('[data-today]', b).forEach(el => el.onclick = () => { w[el.dataset.today] = { 'date-parts': [todayParts()] }; edited.add(el.dataset.today); changed(); render(); });
+    $$('[data-c]', b).forEach(el => el.oninput = el.onchange = () => { contributors[+el.dataset.c][el.dataset.k] = el.value; edited.add('author'); changed(); });
     // Pasting "Jane Doe" into the first-name box splits it for you
     $$('[data-k="given"]', b).forEach(el => el.addEventListener('paste', e => {
       const txt = e.clipboardData.getData('text').trim();
@@ -212,16 +303,16 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
         e.preventDefault();
         const parts = txt.includes(',') ? txt.split(',').map(s => s.trim()).reverse() : [txt.split(/\s+/).slice(0, -1).join(' '), txt.split(/\s+/).pop()];
         contributors[i].given = parts[0]; contributors[i].family = parts[1];
-        changed(); render();
+        edited.add('author'); changed(); render();
       }
     }));
-    $$('[data-c-rm]', b).forEach(el => el.onclick = () => { contributors.splice(+el.dataset.cRm, 1); changed(); render(); });
-    $$('[data-c-up]', b).forEach(el => el.onclick = () => { const i = +el.dataset.cUp; [contributors[i - 1], contributors[i]] = [contributors[i], contributors[i - 1]]; changed(); render(); });
+    $$('[data-c-rm]', b).forEach(el => el.onclick = () => { contributors.splice(+el.dataset.cRm, 1); edited.add('author'); changed(); render(); });
+    $$('[data-c-up]', b).forEach(el => el.onclick = () => { const i = +el.dataset.cUp; [contributors[i - 1], contributors[i]] = [contributors[i], contributors[i - 1]]; edited.add('author'); changed(); render(); });
     $$('[data-c-toggle]', b).forEach(el => el.onclick = () => {
       const c = contributors[+el.dataset.cToggle];
       if (c.org) { const parts = c.literal.trim().split(/\s+/); c.family = parts.pop() || ''; c.given = parts.join(' '); }
       else c.literal = [c.given, c.family].filter(Boolean).join(' ');
-      c.org = !c.org; changed(); render();
+      c.org = !c.org; edited.add('author'); changed(); render();
     });
     $('[data-add-person]', b).onclick = () => { contributors.push({ role: 'author', org: false, given: '', family: '', literal: '' }); render(); $$('[data-k="given"]', m.body).pop()?.focus(); };
     $('[data-add-org]', b).onclick = () => { contributors.push({ role: 'author', org: true, given: '', family: '', literal: '' }); render(); $$('[data-k="literal"]', m.body).pop()?.focus(); };
@@ -251,14 +342,7 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
 
   function changed() {
     dirty = true;
-    // live-update missing highlights without a full re-render
-    const t = sourceTypeFor(w);
-    const missing = new Set(missingInfo({ ...w, ...groupContributors(contributors) }));
-    $$('[data-field]', m.body).forEach(el => {
-      const f = el.dataset.field;
-      const lbl = t.labels?.[f] || (f === 'container-title' && t.container) || FIELD_DEFS[f]?.label || f;
-      el.classList.toggle('missing', missing.has(lbl));
-    });
+    paint(); // live labels without a full re-render
     preview();
   }
 
@@ -271,6 +355,8 @@ export function openEditor({ item = {}, isNew = false, source, warnings = [], pr
     }
     if (!out._note) delete out._note;
     if (!out._tags?.length) delete out._tags;
+    const doubts = [...unsure].filter(f => !edited.has(f));
+    if (doubts.length) out._unsure = doubts; else delete out._unsure;
     if (out.DOI) out.DOI = out.DOI.replace(/^https?:\/\/(dx\.)?doi\.org\//i, '');
     return out;
   }

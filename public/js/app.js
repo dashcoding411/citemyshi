@@ -720,6 +720,7 @@ async function citeTogether(items) {
   } catch (e) { $('#cluster-out', m.el).innerHTML = `<div class="notice warn">${esc(e.message)}</div>`; }
 }
 
+const UNSURE_NAME = { issued: 'date', author: 'author', title: 'title', 'container-title': 'site name' };
 function citeHtml(item) {
   const p = active();
   const f = ui.fmt?.projectId === p.id ? ui.fmt.byId.get(item.id) : null;
@@ -742,6 +743,7 @@ function citeHtml(item) {
           ${intext ? `<span class="intext-preview">${ui.fmt.style.isNote ? 'Note' : 'In-text'}: ${intext.replace(/<[^>]+>/g, '')}</span>` : ''}
           ${missing.length ? `<button class="warn-pill" data-edit title="Missing: ${esc(missing.join(', '))}">${icon('alert')} Missing ${esc(missing.slice(0, 2).join(', ').toLowerCase())}${missing.length > 2 ? ` +${missing.length - 2}` : ''}</button>` : ''}
           ${!missing.length && !item._checked && checks.length ? `<button class="warn-pill" data-edit title="${esc(checks.join(' · '))}">${icon('alert')} ${esc(checks[0])}</button>` : ''}
+          ${!missing.length && !item._checked && !checks.length && item._source !== 'URL' && item._unsure?.length ? `<button class="warn-pill" data-edit title="Read from the page’s text, not its details. Open it to check.">${icon('alert')} Check the ${esc(item._unsure.map(f => UNSURE_NAME[f] || f).join(' and '))}</button>` : ''}
           ${(item._tags || []).map(tg => `<button class="chip" style="${tagColor(tg)}" data-tag-filter="${esc(tg)}">${esc(tg)}</button>`).join('')}
         </div>
         ${ui.editingNote === item.id
@@ -1138,6 +1140,22 @@ function wireBib() {
 }
 
 // ============ GLOBAL ============
+// Pink mode: type "clemmy" anywhere (again to turn it off)
+let typed = '';
+function setPink(on) {
+  if (on) document.documentElement.dataset.pink = ''; else delete document.documentElement.dataset.pink;
+  try { localStorage.setItem('citemyshi:pink', on ? '1' : ''); } catch {}
+}
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
+  typed = (typed + e.key.toLowerCase()).slice(-6);
+  if (typed !== 'clemmy') return;
+  typed = '';
+  const on = !document.documentElement.hasAttribute('data-pink');
+  setPink(on);
+  toast(on ? 'Pink mode on. Type clemmy again to turn it off.' : 'Pink mode off');
+});
+
 document.addEventListener('keydown', e => {
   const typing = e.target.closest('input, textarea, select, [contenteditable]');
   if (e.key === 'Escape') {

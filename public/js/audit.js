@@ -26,6 +26,15 @@ export function sourceBadge(item) {
 
 export const needsReview = s => SCANNED.has(s) || s === 'URL' || s === 'Web archive';
 
+// How far to trust details from each source: 'found' (an official record),
+// 'check' (read from a page or file), 'guess' (from the link alone), 'manual'
+export function trustOf(s) {
+  if (VERIFIED.has(s) || s === 'legal database' || s === 'legal citation') return 'found';
+  if (s === 'URL') return 'guess';
+  if (SCANNED.has(s) || ['Web archive', 'AI chat', 'Imported', 'results'].includes(s)) return 'check';
+  return 'manual';
+}
+
 const isEmpty = v => v == null || v === '' || (Array.isArray(v) && !v.length);
 
 // Re-looks up every incomplete citation by its DOI / ISBN / PMID / URL and

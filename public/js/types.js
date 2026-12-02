@@ -125,15 +125,17 @@ export function missingInfo(item) {
 
 // Details that are present but probably incomplete — the things markers notice
 const TEXTBOOK_PUBLISHERS = /pearson|cengage|mcgraw|wiley|elsevier|oxford university press|cambridge university press|sage|routledge|palgrave|macmillan|thomson|prentice|addison|jones (&|and) bartlett|lippincott|wolters|mosby|saunders|churchill|w\. ?w\. ?norton|freeman/i;
-export function checkInfo(item) {
+// The same checks, tied to the field they're about (the editor marks that field)
+export function checkList(item) {
   const out = [];
   const page = String(item.page || '').trim();
-  if (['article-journal', 'article-magazine', 'chapter', 'paper-conference'].includes(item.type) && /^\d+$/.test(page) && !item.number) out.push('Only the first page is listed. Add the last page.');
-  if (item.type === 'book' && !item.edition && (TEXTBOOK_PUBLISHERS.test(item.publisher || '') || +item['number-of-pages'] >= 500)) out.push('Check the edition');
-  if (item.title && item.title.length > 12 && item.title === item.title.toUpperCase() && /[A-Z]{4}/.test(item.title)) out.push('Title is in capitals');
-  for (const n of item.author || []) if (n.family && !n.given && !n.literal) { out.push(`Add ${n.family}’s first name`); break; }
+  if (['article-journal', 'article-magazine', 'chapter', 'paper-conference'].includes(item.type) && /^\d+$/.test(page) && !item.number) out.push({ field: 'page', msg: 'Only the first page is listed. Add the last page.' });
+  if (item.type === 'book' && !item.edition && (TEXTBOOK_PUBLISHERS.test(item.publisher || '') || +item['number-of-pages'] >= 500)) out.push({ field: 'edition', msg: 'Check the edition' });
+  if (item.title && item.title.length > 12 && item.title === item.title.toUpperCase() && /[A-Z]{4}/.test(item.title)) out.push({ field: 'title', msg: 'Title is in capitals' });
+  for (const n of item.author || []) if (n.family && !n.given && !n.literal) { out.push({ field: 'author', msg: `Add ${n.family}’s first name` }); break; }
   return out;
 }
+export const checkInfo = item => checkList(item).map(c => c.msg);
 
 // One line of advice in the editor, only where students commonly get it wrong
 const TYPE_TIPS = {

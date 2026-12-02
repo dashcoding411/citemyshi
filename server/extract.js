@@ -440,6 +440,8 @@ export function extractFromHtml(html, pageUrl) {
     authorList = metaAuthors.map(a => { const after = String(a).split(/:\s+/).pop(); return /:\s/.test(a) && looksLikePersonName(after) ? after : a; })
       .flatMap(a => splitAuthors(a).map(name => ({ name })));
   }
+  // Fields worth a second look: read from the page's text rather than its metadata
+  const unsure = new Set();
   if (!authorList.length) {
     // Visible bylines
     const sel = ['[rel="author"]', '[itemprop="author"] [itemprop="name"]', '[itemprop="author"]', '.byline a', '.byline__name', '.byline-name', '.author-name', '.author__name', '.c-byline__author', '.article-author', '.post-author', '.entry-author', 'a[href*="/author/"]', 'a[href*="/authors/"]', 'a[href*="/people/"]', 'a[href*="/profile/"]', '.byline', '[class*="byline"]', '[data-testid*="byline"]', '[class*="author"] a', '[class*="Author"] a'];
@@ -448,7 +450,7 @@ export function extractFromHtml(html, pageUrl) {
         .filter(t => t.length <= 150) // a whole header block, not the byline itself
         .map(t => t.replace(/^[\s\S]*\b[Bb]y\s+(?=\p{Lu})/u, '').split(/:\s+/).pop()) // "…explain. by Clayton M. Christensen, …" 
         .flatMap(t => splitAuthors(t)).filter(looksLikePersonName);
-      if (found.length) { authorList = [...new Set(found)].map(name => ({ name })); break; }
+      if (found.length) { authorList = [...new Set(found)].map(name => ({ name })); unsure.add('author'); break; }
     }
   }
   let author = toNames(authorList, siteNames);
@@ -477,6 +479,7 @@ export function extractFromHtml(html, pageUrl) {
   const later = (a, b) => a && (!b || a['date-parts'][0].join('-').localeCompare(b['date-parts'][0].join('-'), undefined, { numeric: true }) > 0);
   const issued = (isPage && seen.updated && later(seen.updated, published) ? seen.updated : null) || published || seen.published || (isPage && seen.updated) || created || modified
     || pd($('time[datetime]').first().attr('datetime'));
+  if (issued && issued !== published) unsure.add('issued');
 
   // ----- identifiers -----
   let doi = m.get('citation_doi', 'prism.doi', 'bepress_citation_doi', 'dc.identifier.doi', 'doi');
@@ -667,7 +670,7 @@ export function extractFromHtml(html, pageUrl) {
     const agls = aglsValue(m.get('dcterms.publisher', 'dc.publisher'));
     const ldOrg = publisherNode && typeOf(publisherNode).some(t => /Organization|GovernmentOrganization|Corporation|NGO|EducationalOrganization|MedicalOrganization/.test(t)) ? ldText(publisherNode) : null;
     const org = knownOrg || (agls && looksLikeOrg(agls) ? agls : null) || ldOrg || (/\.(gov|edu|int|mil)(\.[a-z]{2})?$|\.(org|ac)\.[a-z]{2}$|\.org$/.test(host) && !weakSiteName ? siteName : null);
-    if (org) item.author = [{ literal: org }];
+    if (org) { item.author = [{ literal: org }]; unsure.add('author'); }
   }
   // "Healthline Media" vs site "Healthline": don't print both
   if (item.publisher && item['container-title'] && type !== 'article-journal') {
@@ -684,6 +687,9 @@ export function extractFromHtml(html, pageUrl) {
   if (item.page && type === 'webpage') delete item.page;
   if (primary?.duration && genre === 'Video') item.dimensions = isoDuration(primary.duration);
 
+  // Only for what's still there and came from this page (handlers above may have replaced it)
+  const doubts = [...unsure].filter(f => (f === 'author' ? item.author?.length : item[f]) && !(f === 'issued' && item.issued !== issued));
+  if (doubts.length) item._unsure = doubts;
   return { item: prune(item), hints: { doi, isbn, arxiv: m.get('citation_arxiv_id'), pmid: m.get('citation_pmid') }, text: $('body').text().slice(0, 200000) };
 }
 
@@ -924,6 +930,7 @@ export function fromUrlOnly(url) {
     // A government or organisation site is its own author (APA 9.11)
     author: org && !hostKey(hostOf(url), NEWS_HOSTS) ? [{ literal: org }] : undefined,
     issued: date ? parseDate(`${date[1]}-${date[2]}-${date[3]}`) : undefined,
+    _unsure: ['title', 'author', 'container-title', 'issued'],
   });
 }
 
@@ -959,6 +966,8 @@ async function fromArchive(url) {
   const { item, hints } = extractFromHtml(html, url);
   if (!item.title || /^(just a moment|access denied|attention required|simple page)/i.test(item.title)) throw new Error('archive copy has no title');
   item.URL = cleanUrl(url);
+  // An archived copy may be older than the page: its date needs a look
+  item._unsure = [...new Set([...(item._unsure || []), 'issued'])];
   return { item, hints };
 }
 
@@ -982,6 +991,9 @@ function mergeScholarly(page, scholarly) {
   delete merged.genre;
   if (scholarly.genre) merged.genre = scholarly.genre;
   merged.accessed = today();
+  // Doubts about the page's own author or date only stand where the page's value was kept
+  const kept = (page._unsure || []).filter(f => merged[f] === page[f]);
+  if (kept.length) merged._unsure = kept; else delete merged._unsure;
   return merged;
 }
 

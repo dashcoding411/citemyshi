@@ -137,7 +137,7 @@ export function openModal({ title, body, foot, wide, onClose, className = '' }) 
   $('[data-close]', modal).onclick = () => api.close();
   document.body.appendChild(ov);
   modalStack.push(api);
-  setTimeout(() => (modal.querySelector('[autofocus]') || modal.querySelector('input,select,textarea,button:not([data-close])'))?.focus(), 30);
+  setTimeout(() => (modal.querySelector('[autofocus]') || modal.querySelector('input,select,textarea,button:not([data-close]):not([tabindex="-1"])'))?.focus(), 30);
   return api;
 }
 export const topModal = () => modalStack[modalStack.length - 1];
