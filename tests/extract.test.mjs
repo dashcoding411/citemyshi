@@ -73,3 +73,26 @@ test('a page read by the Cite button: the browser copy is used instead of fetchi
   assert.equal(r.item.title, 'Diabetes - Symptoms and causes');
   assert.deepEqual(r.item.issued, { 'date-parts': [[2026, 1, 21]] });
 });
+
+test('a "Reviewed on" date in the footer; AIHW reports with their catalogue number', () => {
+  const bh = extractFromHtml(page('<title>Diabetes | Better Health Channel</title><meta name="dcterms.creator" content="Department of Health &amp; Human Services">', `<main><h1>Diabetes</h1><p>${'Text. '.repeat(2000)}</p></main><footer>Reviewed on: 16-11-2026</footer>`), 'https://www.betterhealth.vic.gov.au/health/conditions-and-treatments/diabetes');
+  assert.deepEqual(bh.item.issued, { 'date-parts': [[2026, 11, 16]] });
+  const aihw = extractFromHtml(page('<title>Australia’s health 2024: in brief, Summary - Australian Institute of Health and Welfare</title><meta property="og:title" content="Australia’s health 2024: in brief, Summary">', '<main><h1>Australia’s health 2024: in brief</h1><p>Release Date: 02 Jul 2024</p><p>Cat. no: AUS 249 Pages: 110</p></main>'), 'https://www.aihw.gov.au/reports/australias-health/australias-health-2024-in-brief');
+  assert.equal(aihw.item.type, 'report');
+  assert.equal(aihw.item.title, 'Australia’s health 2024: in brief');
+  assert.equal(aihw.item.number, 'Cat. no. AUS 249');
+  assert.deepEqual(aihw.item.issued, { 'date-parts': [[2024, 7, 2]] });
+});
+
+test('museum artworks and ISO standards read from their pages', () => {
+  const moma = extractFromHtml(page('<title>Vincent van Gogh. The Starry Night. Saint Rémy, June 1889 | MoMA</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"VisualArtwork","name":"Vincent van Gogh. The Starry Night. Saint Rémy, June 1889"}</script>', '<main><h1>The Starry Night</h1><p>Medium Oil on canvas</p></main>'), 'https://www.moma.org/collection/works/79802');
+  assert.equal(moma.item.type, 'graphic');
+  assert.equal(moma.item.title, 'The Starry Night');
+  assert.equal(moma.item.author[0].family, 'Gogh');
+  assert.deepEqual(moma.item.issued, { 'date-parts': [[1889]] });
+  assert.equal(moma.item.genre, 'Painting');
+  const iso = extractFromHtml(page('<title>ISO/IEC 27001:2022 - Information security management systems</title><meta property="og:title" content="ISO/IEC 27001:2022">', '<main><h1 class="stdTitle"><span elementtiming="standardDocRef">ISO/IEC 27001:2022</span> <span class="display-5" elementtiming="standardTitle1">Information security, cybersecurity and privacy protection — Information security management systems — Requirements</span></h1><h2>What is ISO/IEC 27001?</h2></main>'), 'https://www.iso.org/standard/27001');
+  assert.equal(iso.item.type, 'standard');
+  assert.equal(iso.item.number, 'ISO/IEC 27001:2022');
+  assert.equal(iso.item.title, 'Information security, cybersecurity and privacy protection — Information security management systems — Requirements');
+});

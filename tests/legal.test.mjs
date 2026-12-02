@@ -30,7 +30,7 @@ for (const [input, want] of AGLC) {
 
 test('AGLC italicises case names and Act titles with the year', async () => {
   assert.match((await bib('Mabo v Queensland (No 2) [1992] HCA 23')).html, /<i>Mabo v Queensland \(No 2\)<\/i>/);
-  assert.match((await bib('Corporations Act 2001 (Cth)')).html, /<i>Corporations Act<\/i> <i>2001<\/i> \(Cth\)/);
+  assert.match((await bib('Corporations Act 2001 (Cth)')).html, /<i>Corporations Act 2001<\/i> \(Cth\)/);
 });
 
 test('AGLC footnote pinpoints', async () => {
@@ -103,4 +103,28 @@ test('IEEE numbers references by first citation', async () => {
   const r = await formatter.document({ items, style: 'ieee', citations: [{ id: 'a', items: [{ id: 'j' }] }, { id: 'b', items: [{ id: 'book', locator: '12', label: 'page' }] }, { id: 'c', items: [{ id: 'j' }] }] });
   assert.deepEqual(r.citations.map(c => c.text), ['[1]', '[2, p. 12]', '[1]']);
   assert.match(r.entries[0].text, /^\[1\] Y\. LeCun/);
+});
+
+test('US cases: Bluebook form in APA/MLA/Harvard/Chicago, AGLC r 24 form in AGLC', async () => {
+  const { formatter } = await import('./helpers.mjs');
+  const { parseLegalCitation } = await import('../server/legal.js');
+  const plainH = h => h.replace(/<[^>]+>/g, '');
+  const brown = { ...parseLegalCitation('Brown v Board of Education, 347 U.S. 483 (1954)').item, id: 'b' };
+  const smith = { ...parseLegalCitation('Smith v. Jones, 123 F.3d 456 (9th Cir. 1997)').item, id: 's' };
+  const one = async (style, it) => (await formatter.format({ items: [it], style })).entries[0];
+  for (const style of ['apa', 'modern-language-association', 'harvard-cite-them-right', 'chicago-author-date']) {
+    assert.equal((await one(style, brown)).text, 'Brown v. Board of Education, 347 U.S. 483 (1954).', style);
+    assert.equal((await one(style, smith)).text, 'Smith v. Jones, 123 F.3d 456 (9th Cir. 1997).', style);
+  }
+  assert.equal(plainH((await one('modern-language-association', brown)).intext.paren), '(Brown v. Board of Education)');
+  assert.equal(plainH((await one('harvard-cite-them-right', brown)).intext.paren), '(Brown v. Board of Education, 1954)');
+  assert.equal((await one('australian-guide-to-legal-citation', brown)).text, 'Brown v Board of Education, 347 US 483 (1954)');
+  assert.equal((await one('australian-guide-to-legal-citation', smith)).text, 'Smith v Jones, 123 F 3d 456 (9th Cir, 1997)');
+});
+
+test('foreign-language dates and translators', async () => {
+  const { parseDate } = await import('../server/names.js');
+  assert.deepEqual(parseDate('12 de octubre de 2023'), { 'date-parts': [[2023, 10, 12]] });
+  assert.deepEqual(parseDate('12. Oktober 2023'), { 'date-parts': [[2023, 10, 12]] });
+  assert.deepEqual(parseDate('5 de março de 2020'), { 'date-parts': [[2020, 3, 5]] });
 });

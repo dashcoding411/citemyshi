@@ -37,7 +37,9 @@ export function tidyName(n) {
   if (n.literal) return { ...n, literal: n.literal.replace(/\s+/g, ' ').trim() };
   const out = { ...n };
   for (const k of ['family', 'given']) {
-    const v = String(out[k] || '').replace(/\s+/g, ' ').trim();
+    let v = String(out[k] || '').replace(/\s+/g, ' ').trim().replace(/\s*[,;:]$/, '');
+    // "Dawkins." from a library record's "by Richard Dawkins." (initials and "Jr." keep theirs)
+    if (k === 'family' && /\p{L}{2}\.$/u.test(v) && !/^(jr|sr|st|ste)\.$/i.test(v)) v = v.slice(0, -1);
     if (!v) continue;
     // "COULARDEAU" -> "Coulardeau", "MCDONALD" -> "McDonald"; leave initials ("J. S.", "JS") alone
     if (shouting(v) && !(k === 'given' && /^(\p{Lu}\.?\s?){1,3}$/u.test(v))) out[k] = properCase(v);
@@ -49,7 +51,7 @@ export function tidyName(n) {
 
 const junkName = n => {
   const s = n.literal || `${n.given || ''} ${n.family || ''}`;
-  return !s.trim() || /[;=<>{}|]|https?:|www\.|\d{3,}/.test(s) || /^(and|by|et al\.?|others|view all|more)$/i.test(s.trim());
+  return !s.trim() || /[;=<>{}|]|https?:|www\.|\d{3,}/.test(s) || /^(and|by|et al\.?|others|view all|more|article history|history|fact[- ]checked( by)?|written by|reviewed by|edited by|updated by|contributors?|the editors( of.*)?|staff|admin)$/i.test(s.trim());
 };
 
 export function tidyNames(list) {
@@ -92,7 +94,12 @@ export function tidyPlace(place) {
     const city = CITIES.find(c => new RegExp(`\\b${c.replace('.', '\\.')}\\b`).test(s));
     return city || undefined;
   }
-  return s.replace(/\s*\[etc\.?\]$/i, '').replace(/^\[|\]$/g, '');
+  s = s.replace(/\s*\[etc\.?\]$/i, '').replace(/^\[|\]$/g, '');
+  // "New York, New York, USA" -> "New York"; "London, United Kingdom" -> "London"
+  const parts = s.split(/\s*,\s*/);
+  if (parts.length > 1 && parts[1].toLowerCase() === parts[0].toLowerCase()) parts.splice(1, 1);
+  while (parts.length > 1 && /^(usa|u\.s\.a\.|united states( of america)?|uk|united kingdom|england|australia)$/i.test(parts[parts.length - 1])) parts.pop();
+  return parts.join(', ');
 }
 
 // ---------- journal names ----------
@@ -102,10 +109,14 @@ function titleCaseName(s) {
 }
 
 // ---------- the whole item ----------
+const LANG3 = { eng: 'en', fra: 'fr', fre: 'fr', deu: 'de', ger: 'de', spa: 'es', ita: 'it', por: 'pt', nld: 'nl', dut: 'nl', zho: 'zh', chi: 'zh', jpn: 'ja', kor: 'ko', rus: 'ru', ara: 'ar', lat: 'la', swe: 'sv', dan: 'da', nor: 'no', fin: 'fi', pol: 'pl', tur: 'tr', ell: 'el', gre: 'el', heb: 'he', hin: 'hi', ind: 'id', vie: 'vi', tha: 'th' };
 export function tidyItem(item) {
   if (!item || typeof item !== 'object') return item;
   let out = { ...item };
-  for (const k of ['title', 'container-title', 'collection-title']) if (out[k]) out[k] = tidyTitle(out[k]);
+  // "eng" -> "en": three-letter codes from library records, so English titles are still treated as English
+  if (typeof out.language === 'string' && LANG3[out.language.trim().toLowerCase()]) out.language = LANG3[out.language.trim().toLowerCase()];
+  // Software keeps its own spelling (pandas, ggplot2)
+  for (const k of ['title', 'container-title', 'collection-title']) if (out[k] && !(k === 'title' && out.type === 'software')) out[k] = tidyTitle(out[k]);
   out = normalizeTitleCase(out);
   // Sentence-case titles still need the subtitle capitalised (Crossref often has "…: a systematic review")
   if (out.title && (!out.language || /^en\b/i.test(out.language)) && !['legal_case', 'legislation', 'bill', 'post'].includes(out.type)) out.title = capitaliseSubtitle(out.title);
@@ -117,6 +128,16 @@ export function tidyItem(item) {
   if (out.publisher) out.publisher = tidyPublisher(out.publisher);
   if (out['publisher-place']) { out['publisher-place'] = tidyPlace(out['publisher-place']); if (!out['publisher-place']) delete out['publisher-place']; }
   if (out.edition != null) { out.edition = tidyEdition(out.edition); if (!out.edition) delete out.edition; }
+  // "The selfish gene: 30th anniversary edition" with edition "30th anniversary": say it once, as the edition
+  if (out.title && /^(book|chapter|report)$/.test(out.type || '')) {
+    const ed = out.title.match(/[,:(\s-]+\(?((\d+(st|nd|rd|th)(\s+anniversary)?|revised|updated|expanded|global|international|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth)\s+(edition|ed\.?))\)?\s*$/i);
+    if (ed) { out.title = out.title.slice(0, ed.index).trim(); if (!out.edition) out.edition = tidyEdition(ed[1]); }
+  }
+  // A book's title in a chapter or reference entry is sentence case too (APA): "In Justice and care: Essential readings…"
+  if (out['container-title'] && /^(chapter|entry-encyclopedia|entry-dictionary)$/.test(out.type || '') && (!out.language || /^en\b/i.test(out.language))) {
+    const c = normalizeTitleCase({ type: 'book', title: out['container-title'] }).title;
+    out['container-title'] = capitaliseSubtitle(c);
+  }
   if (out.type === 'article-journal') delete out.editor;
   return out;
 }

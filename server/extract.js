@@ -81,9 +81,13 @@ const ORGS = {
   'pewresearch.org': 'Pew Research Center', 'brookings.edu': 'Brookings Institution', 'rand.org': 'RAND Corporation', 'kff.org': 'KFF',
   'mckinsey.com': 'McKinsey & Company', 'deloitte.com': 'Deloitte', 'pwc.com': 'PwC', 'kpmg.com': 'KPMG', 'msf.org': 'Médecins Sans Frontières',
   'oxfam.org': 'Oxfam International', 'savethechildren.org': 'Save the Children', 'wwf.org.au': 'WWF-Australia', 'unaids.org': 'UNAIDS',
+  'iso.org': 'International Organization for Standardization', 'standards.org.au': 'Standards Australia', 'ieee.org': 'IEEE', 'worldbank.org': 'World Bank'
 };
 // Site names that differ from the organisation behind them
-const SITE_OVERRIDES = { 'betterhealth.vic.gov.au': 'Better Health Channel', 'nhs.uk': 'NHS', 'healthdirect.gov.au': 'Healthdirect' };
+const SITE_OVERRIDES = { 'betterhealth.vic.gov.au': 'Better Health Channel', 'nhs.uk': 'NHS', 'healthdirect.gov.au': 'Healthdirect',
+  // Museums (artwork pages that can't be read still get the right site name)
+  'moma.org': 'Museum of Modern Art', 'metmuseum.org': 'Metropolitan Museum of Art', 'tate.org.uk': 'Tate', 'nga.gov.au': 'National Gallery of Australia', 'ngv.vic.gov.au': 'National Gallery of Victoria',
+  'britishmuseum.org': 'British Museum', 'artic.edu': 'Art Institute of Chicago', 'nationalgallery.org.uk': 'National Gallery', 'guggenheim.org': 'Solomon R. Guggenheim Museum', 'vam.ac.uk': 'Victoria and Albert Museum', 'rijksmuseum.nl': 'Rijksmuseum', 'louvre.fr': 'Louvre Museum' };
 const NEWS_HOSTS = new Set(['theconversation.com', 'news.com.au', 'theage.com.au', 'theaustralian.com.au', 'afr.com', 'sbs.com.au', '9news.com.au', '7news.com.au',
   'brisbanetimes.com.au', 'watoday.com.au', 'canberratimes.com.au', 'couriermail.com.au', 'heraldsun.com.au', 'dailytelegraph.com.au', 'adelaidenow.com.au',
   'perthnow.com.au', 'crikey.com.au', 'nzherald.co.nz', 'stuff.co.nz', 'rnz.co.nz', 'inews.co.uk', 'standard.co.uk', 'news.sky.com', 'nypost.com', 'propublica.org',
@@ -104,6 +108,8 @@ function hostKey(host, table) {
 }
 export function siteNameFor(url) {
   const host = hostOf(url);
+  const o = hostKey(host, SITE_OVERRIDES);
+  if (o) return SITE_OVERRIDES[o];
   const k = hostKey(host, SITE_NAMES);
   if (k) return SITE_NAMES[k];
   // example-site.co.uk -> Example Site
@@ -155,7 +161,7 @@ async function fetchPage(url) {
 // Citation metadata lives in <head> (plus bylines/JSON-LD near the top of the
 // body), so once the head has arrived we only wait a little longer for the
 // rest — slow sites can take seconds to trickle out the whole page.
-async function readLimited(res, max, { afterHeadMs = 1500, afterHeadBytes = 300_000 } = {}) {
+async function readLimited(res, max, { afterHeadMs = 1500, afterHeadBytes = 1_500_000 } = {}) {
   const reader = res.body.getReader();
   const chunks = [];
   let size = 0, headAt = -1, deadline = Infinity, tail = '';
@@ -282,10 +288,20 @@ function visibleDates($, dayFirst) {
   for (let up = 0; up < 4 && box.parent().length && box.parent()[0].name !== 'body'; up++) box = box.parent();
   const text = `${box.length ? box.text() : ''} ${$('main').text() || $('article').text() || $('body').text()}`;
   // Only the top of the page: the byline area, not "updated" dates in related-article lists
-  for (const m of String(text).replace(/\s+/g, ' ').slice(0, 6000).matchAll(DATE_LABEL)) {
+  const flat = String(text).replace(/\s+/g, ' ');
+  for (const m of flat.slice(0, 6000).matchAll(DATE_LABEL)) {
     const d = parseDate(m[2], { dayFirst });
     if (!d || d['date-parts'][0].length < 2) continue;
     if (/review|updat|modif|revis/i.test(m[1])) out.updated ||= d; else out.published ||= d;
+  }
+  // "Reviewed on" / "Page last reviewed" only ever describe the page itself, and often sit in the footer
+  if (!out.updated) {
+    const all = `${flat} ${String($('footer').text()).replace(/\s+/g, ' ')}`;
+    for (const m of all.matchAll(DATE_LABEL)) {
+      if (!/review/i.test(m[1])) continue;
+      const d = parseDate(m[2], { dayFirst });
+      if (d && d['date-parts'][0].length >= 2) { out.updated = d; break; }
+    }
   }
   if (!out.published) {
     const SEL = '.timestamp, .date-published, .published-date, .publish-date, .article-date, .post-date, .entry-date, .pubdate, header .date, .article-meta .date';
@@ -399,6 +415,9 @@ export function extractFromHtml(html, pageUrl) {
   const scholarlyTitle = m.get('citation_title', 'prism.title', 'bepress_citation_title');
   let title = scholarlyTitle || ldText(primary?.headline) || m.get('og:title') || m.get('dc.title', 'dcterms.title') || ldText(primary?.name) || m.get('twitter:title', 'sailthru.title', 'parsely-title', 'title') || $('title').first().text() || $('h1').first().text();
   if (!scholarlyTitle) title = cleanTitle(title, [container, siteName, knownSite, siteNameFor(pageUrl), ldText(publisherNode), host]);
+  // "Overview | Type 2 diabetes in adults: management" with that heading on the page: use the heading
+  const h1 = cleanText($('h1').first().text());
+  if (!scholarlyTitle && h1 && / \| /.test(title || '') && title.split(/\s+\|\s+/).some(seg => seg.toLowerCase() === h1.toLowerCase())) title = h1;
 
   // ----- authors -----
   const siteNames = [container, siteName, knownSite, ldText(publisherNode)].filter(Boolean).map(s => s.toLowerCase());
@@ -498,7 +517,8 @@ export function extractFromHtml(html, pageUrl) {
   try {
     if (canonical) {
       const c = new URL(canonical, pageUrl).toString();
-      if (hostOf(c) === host) url = cleanUrl(c);
+      // A site read over https whose canonical tag still says http:// is cited with https://
+      if (hostOf(c) === host) url = cleanUrl(/^https:/.test(pageUrl) ? c.replace(/^http:\/\//, 'https://') : c);
     }
   } catch {}
 
@@ -543,6 +563,92 @@ export function extractFromHtml(html, pageUrl) {
     item.title = cleanText(ldText(primary.name) || item.title);
     item.issued = pd(primary.datePublished) || item.issued;
     delete item['container-title']; delete item.URL;
+  }
+  // A publisher that is just the site's own acronym ("NICE" on nice.org.uk) beside the full organisation
+  if (item.publisher && knownOrg && /^[A-Z]{2,8}$/.test(item.publisher) && host.split('.').includes(item.publisher.toLowerCase())) delete item.publisher;
+  // Patents (Google Patents and others using DC.type=patent): inventor, number, grant date
+  if (m.get('dc.type') === 'patent' || host === 'patents.google.com') {
+    const num = String(m.get('citation_patent_number') || '').replace(/\s/g, '');
+    const [cc, digits] = num.includes(':') ? num.split(':') : [num.slice(0, 2), num.slice(2)];
+    const OFFICES = { US: ['U.S.', 'U.S. Patent and Trademark Office'], EP: ['European', 'European Patent Office'], AU: ['Australian', 'IP Australia'], WO: ['International', 'World Intellectual Property Organization'], GB: ['U.K.', 'UK Intellectual Property Office'], CN: ['Chinese', 'China National Intellectual Property Administration'], JP: ['Japanese', 'Japan Patent Office'], CA: ['Canadian', 'Canadian Intellectual Property Office'], NZ: ['New Zealand', 'Intellectual Property Office of New Zealand'] };
+    const people = m.all('dc.contributor').filter(c => !looksLikeOrg(c));
+    const dates = m.all('dc.date').map(d => pd(d)).filter(Boolean).sort((a, b) => a['date-parts'][0].join('-').localeCompare(b['date-parts'][0].join('-'), undefined, { numeric: true }));
+    item.type = 'patent';
+    item.title = cleanText(m.get('dc.title') || item.title);
+    if (people.length) item.author = people.map(p => parseName(p, { forcePerson: true })).filter(Boolean);
+    if (digits) item.number = cc === 'US' && /^\d+$/.test(digits) ? Number(digits).toLocaleString('en-US') : digits;
+    if (OFFICES[cc]) { item.authority = OFFICES[cc][0]; item.publisher = OFFICES[cc][1]; }
+    if (dates.length) item.issued = dates[dates.length - 1];
+    delete item['container-title'];
+  }
+  // Standards: ISO, Standards Australia, IEEE standards pages — the code is the number
+  if (host === 'iso.org' && /\/standard\//.test(pageUrl)) {
+    const code = (item.title || '').match(/^(ISO(?:\/IEC|\/IEEE|\/TS|\/TR|\/ASTM)?\s[\d-]+(?::\d{4})?)/);
+    // The heading holds the code and then the full title ("Information security … — Requirements")
+    const h1Parts = $('h1 [elementtiming^="standardTitle"], h1 .display-5').map((i, e) => cleanText($(e).text())).get().filter(Boolean);
+    const ogd = cleanText(m.get('og:description') || '');
+    const longTitle = h1Parts.length ? [...new Set(h1Parts)].join(' — ') : (/[—–]/.test(ogd) || (ogd && !/\.\s*$/.test(ogd) && ogd.length < 200) ? ogd : '');
+    item.type = 'standard';
+    if (code) item.number = code[1];
+    if (longTitle && !/^ISO/.test(longTitle) && longTitle.length < 250 && code) item.title = longTitle;
+    if (code && item.issued == null) { const y = code[1].match(/:(\d{4})$/); if (y) item.issued = { 'date-parts': [[+y[1]]] }; }
+    delete item['container-title'];
+  }
+  // NICE guidance: a guideline with its number (NG28)
+  if (host === 'nice.org.uk' && /\/guidance\/(ng|cg|qs|ta|ph|nm|ipg|mtg|dg|hst)\d+/i.test(pageUrl)) {
+    item.type = 'report';
+    item.genre = 'NICE guideline';
+    item.number = pageUrl.match(/\/guidance\/([a-z]+\d+)/i)[1].toUpperCase();
+    delete item['container-title'];
+  }
+  // Artworks: schema.org VisualArtwork, and MoMA's "Artist. Title. Place, Date" page titles
+  const art = ld.find(n => typeOf(n).some(t => /VisualArtwork|Painting|Sculpture|Photograph/.test(t)));
+  const momaSplit = t => (host === 'moma.org' && /\/collection\/works\//.test(pageUrl) ? String(t || '').match(/^(.+?)\.\s+(.+?)\.\s+(?:([^.,]+),\s*)?((?:[A-Z][a-z]+\s)?(?:c\.\s?)?\d{4}(?:[–-]\d{2,4})?)\.?$/) : null);
+  if (art || momaSplit(item.title)) {
+    item.type = 'graphic';
+    if (art) {
+      item.title = ldText(art.name) || item.title;
+      const who = ldPeople(art.creator || art.author, byId);
+      if (who.length) item.author = toNames(who, []);
+      item.issued = pd(art.dateCreated) || item.issued;
+      if (art.artMedium) item.medium = ldText(art.artMedium);
+      if (art.artform) item.genre = ldText(art.artform);
+    }
+    // MoMA names its works "Vincent van Gogh. The Starry Night. Saint Rémy, June 1889" (in the page title and its JSON-LD)
+    const mt = momaSplit(item.title);
+    if (mt) {
+      if (!item.author?.length) item.author = [parseName(mt[1], { forcePerson: true })].filter(Boolean);
+      item.title = mt[2];
+      if (!art?.dateCreated) item.issued = pd(mt[4].replace(/^c\.\s?/, '')) || item.issued; // the work's date, not the web page's
+    }
+    const medium = String($('body').text()).match(/Medium\s+([A-Z][a-z]+(?: [a-z]+){0,4})/) || String(item.abstract || '').match(/\.\s((?:Oil|Acrylic|Tempera|Watercolou?r|Gouache|Gelatin silver|Chromogenic|Albumen|Bronze|Marble|Pencil|Charcoal|Ink|Lithograph|Woodcut|Etching|Screenprint)[^.]{0,60})\./);
+    if (!item.medium && medium) item.medium = medium[1];
+    // The kind of work in brackets, as APA shows it: [Painting], [Photograph], [Sculpture], [Print], [Drawing]
+    if (!item.genre && item.medium) {
+      const md = item.medium;
+      item.genre = /\b(oil|acrylic|tempera|gouache|encaustic)\b|on (canvas|panel|board|linen)/i.test(md) ? 'Painting'
+        : /gelatin silver|chromogenic|albumen|platinum print|daguerreotype|inkjet print|photograph/i.test(md) ? 'Photograph'
+        : /lithograph|woodcut|etching|engraving|screenprint|aquatint/i.test(md) ? 'Print'
+        : /bronze|marble|cast |carved/i.test(md) ? 'Sculpture'
+        : /^(pencil|graphite|charcoal|chalk|pastel|ink|watercolou?r)\b/i.test(md) && !/print/i.test(md) ? (/watercolou?r/i.test(md) ? 'Painting' : 'Drawing') : undefined;
+      if (!item.genre) delete item.genre;
+    }
+    // A work of art is dated by its year (APA 10.16, MLA 9, Chicago 14.235): "June 1889" -> 1889
+    const yr = item.issued?.['date-parts']?.[0]?.[0];
+    if (yr) item.issued = { 'date-parts': [[yr]], ...(item.issued.circa ? { circa: true } : {}) };
+    if (host === 'moma.org') { item.archive = 'Museum of Modern Art'; item['archive-place'] = 'New York'; item._archivePlaceFull = 'New York, NY, United States'; }
+    delete item['container-title'];
+  }
+  // AIHW reports (Australian health students cite these constantly): a report with its catalogue number
+  if (host === 'aihw.gov.au' && /\/reports\//.test(pageUrl)) {
+    const body = String($('body').text()).replace(/\s+/g, ' ');
+    item.type = 'report';
+    if (item.title) item.title = item.title.replace(/,\s*(Summary|Contents|About|Data|Overview|Introduction|Technical notes|Notes|Glossary)$/i, '');
+    const cat = body.match(/Cat\. no:?\s*([A-Z]{2,5}\s?\d{1,4})/);
+    if (cat && !item.number) item.number = `Cat. no. ${cat[1]}`;
+    const rel = body.match(/Release Date:?\s*(\d{1,2} [A-Za-z]{3,9} \d{4})/);
+    if (rel) item.issued = pd(rel[1]);
+    delete item['container-title'];
   }
   // Encyclopaedia Britannica: an entry in a reference work, dated by its last update
   if (host === 'britannica.com') {
@@ -700,6 +806,50 @@ export function aiTool(url) {
   const hit = AI_TOOLS.find(([re]) => re.test(host));
   return hit ? { company: hit[1], tool: hit[2] } : null;
 }
+// Online dictionaries: the entry word, the dictionary and its publisher (APA cites the publisher as author)
+const DICTIONARIES = [
+  [/^merriam-webster\.com$/, /\/dictionary\/([^/?#]+)/, 'Merriam-Webster.com dictionary', 'Merriam-Webster'],
+  [/^dictionary\.cambridge\.org$/, /\/dictionary\/[a-z-]+\/([^/?#]+)/, 'Cambridge dictionary', 'Cambridge University Press'],
+  [/^dictionary\.com$/, /\/browse\/([^/?#]+)/, 'Dictionary.com', 'Dictionary.com'],
+  [/^oxfordlearnersdictionaries\.com$/, /\/definition\/[a-z_]+\/([^/?#]+?)(?:_\d+)?(?:[/?#]|$)/, 'Oxford learner’s dictionaries', 'Oxford University Press'],
+  [/^collinsdictionary\.com$/, /\/dictionary\/[a-z-]+\/([^/?#]+)/, 'Collins English dictionary', 'HarperCollins'],
+  [/^oed\.com$/, /\/dictionary\/([^/?#_]+)/, 'Oxford English dictionary', 'Oxford University Press'],
+];
+function dictionaryEntry(url) {
+  const host = hostOf(url);
+  const d = DICTIONARIES.find(([h]) => h.test(host));
+  const word = d && (url.match(d[1]) || [])[1];
+  if (!word) return null;
+  return prune({ type: 'entry-dictionary', title: decodeURIComponent(word).replace(/[-_+]+/g, ' ').trim(), 'container-title': d[2], publisher: d[3], URL: cleanUrl(url), accessed: today() });
+}
+
+// GitHub repositories are software: owner, name, latest release
+async function githubRepo(url) {
+  const m = new URL(url).pathname.match(/^\/([^/]+)\/([^/#?]+)\/?$/);
+  if (!m || /^(orgs|topics|features|marketplace|sponsors|settings|login)$/.test(m[1])) return null;
+  const [owner, repo] = [m[1], m[2].replace(/\.git$/, '')];
+  const [r, rel] = await Promise.allSettled([getJSON(`https://api.github.com/repos/${owner}/${repo}`, { timeout: 6000 }), getJSON(`https://api.github.com/repos/${owner}/${repo}/releases/latest`, { timeout: 6000 })]);
+  const info = r.status === 'fulfilled' ? r.value : null;
+  const latest = rel.status === 'fulfilled' ? rel.value : null;
+  const who = info?.owner?.login || owner;
+  let ownerName = who;
+  if (info?.owner?.type === 'Organization') { try { ownerName = (await getJSON(`https://api.github.com/orgs/${who}`, { timeout: 5000 })).name || who; } catch {} }
+  return prune({
+    type: 'software', title: info?.name || repo, author: [{ literal: ownerName }], version: latest?.tag_name?.replace(/^v(?=\d)/, ''),
+    issued: parseDate(latest?.published_at || info?.pushed_at), publisher: 'GitHub', URL: `https://github.com/${owner}/${repo}`, accessed: today(),
+  });
+}
+
+// World Bank indicators are data sets
+async function worldBankIndicator(url) {
+  const code = (url.match(/\/indicator\/([A-Z0-9_.]+)/i) || [])[1];
+  if (!code) return null;
+  const r = await getJSON(`https://api.worldbank.org/v2/indicator/${code}?format=json`, { timeout: 6000 });
+  const ind = r?.[1]?.[0];
+  if (!ind?.name) return null;
+  return prune({ type: 'dataset', title: ind.name, author: [{ literal: 'World Bank' }], 'container-title': ind.source?.value, URL: cleanUrl(url), accessed: today() });
+}
+
 async function aiChat(url, givenHtml) {
   const { company, tool } = aiTool(url);
   let title = '';
@@ -764,7 +914,8 @@ function fromUrlOnly(url) {
   const title = pick.replace(/-(?=[a-z0-9]*\d)[a-z0-9]{6,}$/i, '').replace(/-\d{8}-p[0-9a-z]{5}$/i, '').replace(/[-_+]+/g, ' ').replace(/\b\d{5,}\b/g, '').replace(/\b(19|20)\d\d \d\d \d\d\b/, '').trim();
   const date = u.pathname.match(/\/(20\d\d|19\d\d)\/(\d{1,2})\/(\d{1,2})\//);
   return prune({
-    type: hostKey(hostOf(url), NEWS_HOSTS) ? 'article-newspaper' : hostKey(hostOf(url), MAGAZINE_HOSTS) ? 'article-magazine' : 'webpage', title: title ? capitaliseNames(title) : siteNameFor(url),
+    // No words in the link (".../works/79802"): leave the title for the student rather than repeat the site's name
+    type: hostKey(hostOf(url), NEWS_HOSTS) ? 'article-newspaper' : hostKey(hostOf(url), MAGAZINE_HOSTS) ? 'article-magazine' : 'webpage', title: title && /[a-z]{3,}/i.test(title) ? capitaliseNames(title) : undefined,
     'container-title': siteNameFor(url), URL: cleanUrl(url), accessed: today(),
     issued: date ? parseDate(`${date[1]}-${date[2]}-${date[3]}`) : undefined,
   });
@@ -875,6 +1026,10 @@ export async function citeUrl(inputUrl, { html: givenHtml } = {}) {
   // Fast paths for sites with good APIs
   try {
     if (aiTool(url)) return await aiChat(url, givenHtml);
+    const dict = dictionaryEntry(url);
+    if (dict) return { item: dict, source: 'Dictionary' };
+    if (host === 'github.com') { const r = await within(githubRepo(url), 8000); if (r) return { item: r, source: 'GitHub' }; }
+    if (host === 'data.worldbank.org') { const r = await within(worldBankIndicator(url), 7000); if (r) return { item: r, source: 'World Bank' }; }
     if (/^(youtube\.com|youtu\.be|music\.youtube\.com)$/.test(host)) return { item: await youtube(url), source: 'YouTube' };
     if (host === 'vimeo.com') return { item: await vimeo(url), source: 'Vimeo' };
     if (/wikipedia\.org$/.test(host) && /\/wiki\//.test(url)) return { item: await wikipedia(url), source: 'Wikipedia' };
@@ -908,7 +1063,7 @@ export async function citeUrl(inputUrl, { html: givenHtml } = {}) {
     } catch (err) { trace.push(`archive: ${err.message}`); }
     // Blocked, but the link often contains the title (ResearchGate, Academia…): look it up
     const guess = fromUrlOnly(url);
-    try { const found = await within(findByTitle(guess.title), 5000); if (found) return { item: found, source: 'DOI' }; } catch {}
+    if (guess.title) try { const found = await within(findByTitle(guess.title), 5000); if (found) return { item: found, source: 'DOI' }; } catch {}
     return { item: guess, source: 'URL', warnings: ['Couldn’t open this page, so the details are a guess. Check them, or use the Cite button.'], trace };
   }
 

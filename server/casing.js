@@ -87,7 +87,9 @@ export function looksTitleCased(title) {
 export function toSentenceCase(title) {
   if (!title || !LOWER.size) return title;
   const letters = title.replace(/[^\p{L}]/gu, '');
-  const allCaps = letters.length > 3 && letters === letters.toUpperCase();
+  const longWords = (title.match(/\p{L}{4,}/gu) || []).length;
+  const allCaps = letters.length > 3 && letters === letters.toUpperCase() && longWords >= 2;
+  if (letters === letters.toUpperCase() && longWords < 2) return title; // a code: "ISO/IEC 27001:2022", "WHO/UCN/2021
   if (!allCaps && !looksTitleCased(title)) return title; // already sentence case, or deliberate
 
   // Tokens: words keep their surrounding punctuation so we can rebuild exactly

@@ -45,8 +45,23 @@ function parseAct(text) {
 }
 
 // "Mabo v Queensland (No 2) [1992] HCA 23", "(1992) 175 CLR 1", "[1932] AC 562"
+// "Brown v. Board of Education, 347 U.S. 483 (1954)", "Roe v Wade, 410 US 113, 120 (1973)",
+// "Smith v. Jones, 123 F.3d 456 (9th Cir. 1997)"
+const US_REPORTERS = /^(U\.?\s?S\.?|S\.?\s?Ct\.?|L\.?\s?Ed\.?(?:\s?2d)?|F\.(?:\s?(?:2d|3d|4th))?|F\.\s?Supp\.?(?:\s?(?:2d|3d))?|F\.\s?App(?:'|’)x)$/;
+function parseUsCase(t) {
+  const m = t.match(/^(.+?\sv\.?\s.+?),\s*(\d+)\s+([A-Z][A-Za-z.\s'’0-9]*?)\s+(\d+)(?:,\s*(\d+(?:[–-]\d+)?))?\s*\(([^)]*?)\s*(\d{4})\)$/);
+  if (!m || !US_REPORTERS.test(m[3].trim())) return null;
+  const [, name, volume, rep, page, pin, court, year] = m;
+  const reporter = rep.trim().replace(/^U\.?\s?S\.?$/, 'U.S.').replace(/^S\.?\s?Ct\.?$/, 'S. Ct.');
+  const item = { type: 'legal_case', title: name.trim().replace(/\sv\s/, ' v. '), 'container-title': reporter, 'container-title-short': reporter, volume, page, issued: { 'date-parts': [[+year]] }, accessed: today() };
+  if (court.trim()) item.authority = court.trim();
+  return { item, pinpoint: pin };
+}
+
 function parseCase(text) {
   const t = text.trim().replace(/\.$/, '');
+  const us = parseUsCase(t);
+  if (us) return us;
   // Medium neutral citation: [Year] COURT Number
   let m = t.match(/^(.+?)\s*\[(\d{4})\]\s+([A-Z][A-Za-z]*(?:\s(?:Civ|Crim|Admin|Ch|QB|KB|Fam|Comm|Pat|TCC))?)\s+(\d+)(?:\s*,\s*\[?([\d–-]+)\]?)?(?:\s*\(.*\))?$/);
   if (m && !REPORTS[m[3]]) {
@@ -75,9 +90,9 @@ export function parseLegalCitation(text) {
   const parallel = s.match(/^(.+?)\s+\[(\d{4})\]\s+([A-Z][A-Za-z]*)\s+(\d+)\s*;\s*(\(\d{4}\)\s+\d+\s+\S.*)$/);
   if (parallel) {
     const r = parseCase(`${parallel[1]} ${parallel[5]}`);
-    if (r) return { ...r, item: { ...r.item, authority: r.item.authority || parallel[3], number: r.item.number || parallel[4] } };
+    if (r) return { ...r, item: { ...r.item, _neutral: `[${parallel[2]}] ${parallel[3]} ${parallel[4]}` } };
   }
-  return parseAct(s) || (/\bv\b|^Re\s|^In re\s|\[\d{4}\]|\(\d{4}\)/.test(s) ? parseCase(s) : null);
+  return parseAct(s) || (/\bv\.?\s|^Re\s|^In re\s|\[\d{4}\]|\(\d{4}\)/.test(s) ? parseCase(s) : null);
 }
 
 const LEG_HOSTS = {
@@ -115,7 +130,9 @@ export function legalFromPage(url, pageTitle) {
   const title = String(pageTitle || '').split(/\s+[|–—-]\s+(?:Federal Register|legislation\.|BarNet|AustLII|NZLII|BAILII|Legislation)/i)[0].trim();
   const parsed = parseLegalCitation(title.replace(/\s*\(\d{1,2} \w+ \d{4}\)\s*$/, '')); // drop "(3 June 1992)" decision dates
   if (parsed) {
-    const item = { ...parsed.item, ...Object.fromEntries(Object.entries(base).filter(([k]) => !(k in parsed.item) || k === 'URL')) };
+    // A reported case is cited by its report: the court and number from the link would garble it
+    const reported = parsed.item.volume && (parsed.item['container-title'] || parsed.item['container-title-short']);
+    const item = { ...parsed.item, ...Object.fromEntries(Object.entries(base).filter(([k]) => (!(k in parsed.item) || k === 'URL') && !(reported && (k === 'authority' || k === 'number')))) };
     if (!item['container-title'] && base['container-title']) item['container-title'] = base['container-title'];
     if (LEG_HOSTS[host] && item.type === 'legislation' && !item['container-title']) item['container-title'] = LEG_HOSTS[host];
     return item;

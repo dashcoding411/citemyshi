@@ -8,7 +8,7 @@ import { active } from './store.js';
 import { missingInfo } from './types.js';
 
 // Sources backed by an official registry or platform API
-const VERIFIED = new Set(['DOI', 'ISBN', 'PubMed', 'PubMed Central', 'arXiv', 'Crossref', 'Google Books', 'book search', 'Wikipedia', 'YouTube', 'Vimeo', 'Zotero translator', 'Stanford Encyclopedia of Philosophy']);
+const VERIFIED = new Set(['DOI', 'ISBN', 'PubMed', 'PubMed Central', 'arXiv', 'Crossref', 'Google Books', 'book search', 'Wikipedia', 'YouTube', 'Vimeo', 'Zotero translator', 'Stanford Encyclopedia of Philosophy', 'Dictionary', 'GitHub', 'World Bank']);
 const SCANNED = new Set(['Webpage', 'PDF']);
 
 export function sourceBadge(item) {

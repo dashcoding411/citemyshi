@@ -27,7 +27,7 @@ const CASES = {
   'harvard-cite-them-right': {
     journal: ['LeCun, Y., Bengio, Y. and Hinton, G. (2015) ‘Deep learning’, Nature, 521(7553), pp. 436–444. Available at: https://doi.org/10.1038/nature14539.', '(LeCun, Bengio and Hinton, 2015)'],
     book: ['Austen, J. (2003) Pride and prejudice. London: Penguin Books.', '(Austen, 2003)'],
-    web: ['Gunnars, K. (2023) How green tea can help you lose weight, Healthline. Available at: https://www.healthline.com/nutrition/green-tea-and-weight-loss (Accessed: 26 October 2026).'],
+    web: ['Gunnars, K. (2023) How green tea can help you lose weight. Available at: https://www.healthline.com/nutrition/green-tea-and-weight-loss (Accessed: 26 October 2026).'],
   },
   'australian-guide-to-legal-citation': {
     journal: ['LeCun, Yann, Yoshua Bengio and Geoffrey Hinton, ‘Deep Learning’ (2015) 521(7553) Nature 436'],

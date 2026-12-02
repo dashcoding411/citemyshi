@@ -147,3 +147,94 @@ test('Cite Them Right: films, TV episodes, interviews, artworks and patents keep
   const pat = await one('modern-language-association', { type: 'patent', title: 'Method for detecting coral bleaching', author: [{ given: 'Li', family: 'Wang' }], number: 'AU2020104567', authority: 'IP Australia', issued: d(2021, 6, 3) });
   assert.match(pat.text, /Patent no\. AU2020104567/);
 });
+
+test('Cite Them Right (2025 guide): article numbers and online reports', async () => {
+  const f = await one('harvard-cite-them-right', { type: 'article-journal', title: 'A review of flipped classroom and cooperative learning method within the context of Vygotsky theory', author: [{ given: 'Derya Girgin', family: 'Erbil' }], 'container-title': 'Frontiers in Psychology', volume: '11', number: '1157', issued: d(2020), DOI: '10.3389/fpsyg.2020.01157' });
+  assert.match(f.text, /Frontiers in Psychology, 11, article 1157\. Available at:/);
+  const r = await one('harvard-cite-them-right', { type: 'report', title: 'Australia’s health 2024: In brief', author: [{ literal: 'Australian Institute of Health and Welfare' }], number: 'Cat. no. AUS 249', issued: d(2024, 7, 2), URL: 'https://www.aihw.gov.au/reports/australias-health/australias-health-2024-in-brief', accessed: d(2026, 12, 1) });
+  assert.equal(r.text, 'Australian Institute of Health and Welfare (2024) Australia’s health 2024: In brief. Cat. no. AUS 249. Available at: https://www.aihw.gov.au/reports/australias-health/australias-health-2024-in-brief (Accessed: 1 December 2026).');
+});
+
+test('MLA 9: an organisation’s own report lists it once, as publisher', async () => {
+  const r = await one('modern-language-association', { type: 'report', title: 'Australia’s health 2024: In brief', author: [{ literal: 'Australian Institute of Health and Welfare' }], number: 'Cat. no. AUS 249', issued: d(2024, 7, 2), URL: 'https://www.aihw.gov.au/reports/x' });
+  assert.match(r.text, /^Australia’s Health 2024: In Brief\. .*Australian Institute of Health and Welfare, 2 July 2024/);
+});
+
+test('APA: an AI tool cited without a chat is dated by year', async () => {
+  const t = await one('apa', { type: 'webpage', genre: 'Generative AI chat', author: [{ literal: 'OpenAI' }], 'container-title': 'ChatGPT', version: 'GPT-5', issued: d(2026, 12, 1), URL: 'https://chatgpt.com' });
+  assert.equal(t.text, 'OpenAI. (2026). ChatGPT (GPT-5) [Large language model]. https://chatgpt.com');
+});
+
+test('hyphenated given names keep both initials (APA W.-J., Vancouver WJ) but stay as written in full-name styles', async () => {
+  const g = { type: 'article-journal', title: 'Clinical characteristics of coronavirus disease 2019 in China', author: [{ family: 'Guan', given: 'Wei-jie' }, { family: 'Ni', given: 'Zheng-yi' }], 'container-title': 'New England Journal of Medicine', 'container-title-short': 'N Engl J Med', volume: '382', issue: '18', page: '1708-1720', issued: d(2020, 4, 30) };
+  assert.match((await one('apa', g)).text, /^Guan, W\.-J\., & Ni, Z\.-Y\. \(2020\)/);
+  assert.match((await one('nlm-citation-sequence', g)).text, /^1\. Guan WJ, Ni ZY\./);
+  assert.match((await one('modern-language-association', g)).text, /^Guan, Wei-jie, and Zheng-yi Ni\./);
+});
+
+test('AGLC: reported AustLII cases, catalogue numbers, authored encyclopedia entries; IEEE book series', async () => {
+  const { legalFromPage } = await import('../server/legal.js');
+  const mabo = legalFromPage('https://www.austlii.edu.au/cgi-bin/viewdoc/au/cases/cth/HCA/1992/23.html', 'Mabo v Queensland (No 2) ("Mabo case") [1992] HCA 23; (1992) 175 CLR 1 (3 June 1992)');
+  assert.equal((await one('australian-guide-to-legal-citation', mabo)).text, 'Mabo v Queensland (No 2) (1992) 175 CLR 1');
+  const r = await one('australian-guide-to-legal-citation', { type: 'report', title: 'Australia’s health 2024: In brief', author: [{ literal: 'Australian Institute of Health and Welfare' }], number: 'Cat. no. AUS 249', issued: d(2024, 7, 2), URL: 'https://www.aihw.gov.au/x' });
+  assert.match(r.text, /\(Catalogue No AUS 249, 2 July 2024\)/);
+  const sep = await one('australian-guide-to-legal-citation', { type: 'entry-encyclopedia', title: 'Consequentialism', author: [{ family: 'Sinnott-Armstrong', given: 'Walter' }], editor: [{ family: 'Zalta', given: 'Edward N.' }], 'container-title': 'The Stanford encyclopedia of philosophy', publisher: 'Metaphysics Research Lab, Stanford University', issued: d(2023, 10, 4) });
+  assert.match(sep.text, /^Sinnott-Armstrong, Walter, ‘Consequentialism’ in Edward N Zalta \(ed\), The Stanford Encyclopedia of Philosophy \(Metaphysics Research Lab/);
+  const ch = await one('ieee', { type: 'chapter', title: 'End-to-end object detection with transformers', author: [{ family: 'Carion', given: 'Nicolas' }], 'container-title': 'Computer vision – ECCV 2020', 'collection-title': 'Lecture Notes in Computer Science', publisher: 'Springer', 'publisher-place': 'Cham', page: '213-229', issued: d(2020) });
+  assert.doesNotMatch(ch.text, /\. ,/);
+});
+
+test('a DOI answered in Crossref’s own record format is cleaned up the same way', async () => {
+  const { crossrefToCsl } = await import('../server/lookup.js');
+  // what doi.org content negotiation now returns for Crossref DOIs
+  const raw = { type: 'journal-article', title: 'Body ownership', 'container-title': 'PLOS ONE', page: 'e0209899', volume: '14', issue: '1', DOI: '10.1371/journal.pone.0209899', author: [{ given: 'Dalila', family: 'Burin', sequence: 'first', affiliation: [] }], editor: [{ given: 'Cosimo', family: 'Urgesi', sequence: 'first' }], issued: { 'date-parts': [[2019, 1, 3]] } };
+  const it = crossrefToCsl(raw);
+  assert.equal(it.type, 'article-journal');
+  assert.equal(it.editor, undefined);
+  assert.equal(it.number, 'e0209899');
+});
+
+test('patents, standards, artworks, software and dictionaries in each style', async () => {
+  const pat = { type: 'patent', title: 'Method for node ranking in a linked database', author: [{ given: 'Lawrence', family: 'Page' }], authority: 'U.S.', publisher: 'U.S. Patent and Trademark Office', number: '6,285,999', issued: d(2001, 9, 4), URL: 'https://patents.google.com/patent/US6285999B1/en' };
+  assert.match((await one('modern-language-association', pat)).text, /Database\. U\.S\. Patent 6,285,999, U\.S\. Patent and Trademark Office, 4 Sept\. 2001/);
+  assert.match((await one('harvard-cite-them-right', pat)).text, /^Page, L\. \(2001\) Method for node ranking in a linked database\. U\.S\. Patent and Trademark Office Patent no\. 6,285,999\. Available at:/);
+  assert.match((await one('ieee', pat)).text, /database,” U\.S\. Patent 6 285 999, Sep\. 04, 2001\. \[Online\]/);
+  const ag = await one('australian-guide-to-legal-citation', pat);
+  assert.equal(ag.text, 'Page, Lawrence, ‘Method for Node Ranking in a Linked Database’ (US Patent No 6,285,999, 4 September 2001)');
+  assert.equal(plain(ag.intext.paren), 'Lawrence Page, ‘Method for Node Ranking in a Linked Database’ (US Patent No 6,285,999, 4 September 2001).');
+
+  const iso = { type: 'standard', title: 'Information security, cybersecurity and privacy protection — Information security management systems — Requirements', author: [{ literal: 'International Organization for Standardization' }], number: 'ISO/IEC 27001:2022', issued: d(2022, 10, 25), URL: 'https://www.iso.org/standard/27001' };
+  assert.match((await one('apa', iso)).text, /Requirements \(ISO\/IEC Standard No\. 27001:2022\)\. https/);
+  assert.match((await one('harvard-cite-them-right', iso)).text, /\(2022\) ISO\/IEC 27001:2022 Information security, cybersecurity/);
+  assert.match((await one('australian-guide-to-legal-citation', iso)).text, /Requirements \(ISO\/IEC 27001:2022, 25 October 2022\)/);
+
+  const art = { type: 'graphic', title: 'The starry night', author: [{ given: 'Vincent', family: 'Gogh', 'non-dropping-particle': 'van' }], issued: d(1889), genre: 'Painting', medium: 'Oil on canvas', archive: 'Museum of Modern Art', 'archive-place': 'New York', _archivePlaceFull: 'New York, NY, United States', URL: 'https://www.moma.org/collection/works/79802' };
+  assert.equal((await one('apa', art)).text, 'van Gogh, V. (1889). The starry night [Painting]. Museum of Modern Art, New York, NY, United States. https://www.moma.org/collection/works/79802');
+  assert.match((await one('harvard-cite-them-right', art)).text, /The starry night \[Oil on canvas\]\. Museum of Modern Art, New York\. Available at:/);
+  assert.match((await one('chicago-author-date', art)).text, /^Gogh, Vincent van\. 1889\. The Starry Night\. Oil on canvas\. Museum of Modern Art, New York\./);
+
+  const sw = { type: 'software', title: 'pandas', author: [{ literal: 'pandas' }], version: '3.1.2', publisher: 'GitHub', issued: d(2026, 11, 30), URL: 'https://github.com/pandas-dev/pandas' };
+  assert.match((await one('apa', sw)).text, /^pandas\. \(2026\)\. pandas \(Version 3\.1\.2\) \[Computer software\]\. GitHub\./);
+  assert.match((await one('modern-language-association', sw)).text, /^pandas\. pandas\. Version 3\.1\.2/);
+  assert.match((await one('harvard-cite-them-right', sw)).text, /^pandas \(2026\) pandas \(Version 3\.1\.2\) \[Computer program\]\. Available at:/);
+  assert.match((await one('chicago-author-date', sw)).text, /^pandas\. 2026\. pandas\. Version 3\.1\.2\. GitHub\. https/);
+
+  const mw = { type: 'entry-dictionary', title: 'Resilience', 'container-title': 'Merriam-Webster.com dictionary', publisher: 'Merriam-Webster', URL: 'https://www.merriam-webster.com/dictionary/resilience', accessed: d(2026, 12, 1) };
+  const mla = await one('modern-language-association', mw);
+  assert.match(mla.text, /Merriam-Webster\.com Dictionary/);
+  const ch = await one('chicago-author-date', mw);
+  assert.match(ch.text, /^Merriam-Webster\. n\.d\. “Resilience\.” Merriam-Webster\.com Dictionary\./);
+  assert.equal(plain(ch.intext.paren), '(Merriam-Webster, n.d.)');
+  assert.match((await one('australian-guide-to-legal-citation', mw)).text, /^Merriam-Webster\.com Dictionary \(online at 1 December 2026\) ‘Resilience’/);
+});
+
+test('AGLC: artworks and datasets online are internet materials; articles link by DOI; Acts in one italic run', async () => {
+  const art = await one('australian-guide-to-legal-citation', { type: 'graphic', title: 'The starry night', author: [{ given: 'Vincent', family: 'Gogh', 'non-dropping-particle': 'van' }], issued: d(1889), genre: 'Painting', medium: 'Oil on canvas', archive: 'Museum of Modern Art', URL: 'https://www.moma.org/collection/works/79802' });
+  assert.match(art.text, /‘The Starry Night’, Museum of Modern Art \(Painting, 1889\) <https/);
+  const wb = await one('australian-guide-to-legal-citation', { type: 'dataset', title: 'Population, total', author: [{ literal: 'World Bank' }], 'container-title': 'World Development Indicators', URL: 'https://data.worldbank.org/indicator/SP.POP.TOTL' });
+  assert.match(wb.text, /World Development Indicators \(Web Page\) <https/);
+  const art2 = await one('australian-guide-to-legal-citation', { type: 'article-journal', title: 'Clinical characteristics', author: [{ family: 'Guan', given: 'Wei-jie' }], 'container-title': 'New England Journal of Medicine', volume: '382', issue: '18', page: '1708-1720', issued: d(2020), DOI: '10.1056/NEJMoa2002032', URL: 'https://pubmed.ncbi.nlm.nih.gov/32109013/' });
+  assert.match(art2.text, /<https:\/\/doi\.org\/10\.1056\/NEJMoa2002032>$/);
+  const act = await one('australian-guide-to-legal-citation', { type: 'legislation', title: 'Corporations Act', issued: d(2001), 'container-title': 'Cth' });
+  assert.equal(act.html, '<div class="csl-entry"><i>Corporations Act 2001</i> (Cth)</div>');
+});

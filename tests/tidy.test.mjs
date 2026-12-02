@@ -68,3 +68,23 @@ test('sentence case keeps people and regions', () => {
   };
   for (const [t, want] of Object.entries(cases)) assert.equal(toSentenceCase(t), want);
 });
+
+test('an edition in the title moves to the edition; chapter book titles are sentence case', () => {
+  assert.deepEqual([tidyItem({ type: 'book', title: 'The Selfish Gene: 30th Anniversary Edition' })].map(x => [x.title, x.edition])[0], ['The selfish gene', '30th anniversary ed.']);
+  assert.deepEqual([tidyItem({ type: 'book', title: 'Campbell Biology, Eleventh Edition' })].map(x => [x.title, x.edition])[0], ['Campbell biology', '11']);
+  assert.equal(tidyItem({ type: 'book', title: 'The 7th Edition Effect: A Novel' }).title, 'The 7th edition effect: A novel');
+  assert.equal(tidyItem({ type: 'chapter', title: 'The ethics of care', 'container-title': 'Justice and Care: Essential Readings in Feminist Ethics' })['container-title'], 'Justice and care: Essential readings in feminist ethics');
+});
+
+test('three-letter language codes count as English; software keeps its spelling', async () => {
+  const { tidyItem } = await import('../server/tidy.js');
+  const n = tidyItem({ type: 'report', title: 'Type 2 diabetes in adults: management', language: 'eng' });
+  assert.equal(n.title, 'Type 2 diabetes in adults: Management');
+  assert.equal(n.language, 'en');
+  assert.equal(tidyItem({ type: 'software', title: 'pandas' }).title, 'pandas');
+});
+
+test('a full stop from a library statement comes off the family name', () => {
+  assert.deepEqual(tidyNames([{ family: 'Dawkins.', given: 'Richard' }]), [{ family: 'Dawkins', given: 'Richard' }]);
+  assert.deepEqual(tidyNames([{ family: 'Smith', given: 'J. R.,' }]), [{ family: 'Smith', given: 'J. R.' }]);
+});

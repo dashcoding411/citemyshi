@@ -34,7 +34,7 @@ test('Australian law is written AGLC-style in non-legal styles', async () => {
 test('APA labels for films, TV, podcasts and songs', async () => {
   const r = await formatter.format({ items: ['film', 'tv', 'podcast', 'song'].map(id => ({ ...EXAMPLES[id], id })), style: 'apa' });
   const t = Object.fromEntries(r.entries.map(e => [e.id, e.text]));
-  assert.equal(t.film, 'Bong, J. (Director). (2019). Parasite [Film]. CJ Entertainment.');
+  assert.equal(t.film, 'Bong, J.-H. (Director). (2019). Parasite [Film]. CJ Entertainment.'); // APA 7 9.8: hyphenated given names keep both initials
   assert.match(t.tv, /The constant \(Season 4, Episode 5\) \[TV series episode\]\. In Lost\. ABC\./);
   assert.match(t.podcast, /The power of habits \(No\. 120\) \[Audio podcast episode\]\. In Hidden Brain\. NPR\./);
   assert.match(t.song, /Bohemian rhapsody \[Song\]\. On A night at the opera\. EMI\./);

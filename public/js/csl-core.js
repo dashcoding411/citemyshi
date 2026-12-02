@@ -146,7 +146,8 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
       if (!(item?.author || []).some(n => /&/.test(n.literal || ''))) a = a.replace(/\s(?:&#38;|&amp;|&)\s/g, ' and ');
       if (a && a !== paren && !/CSL STYLE ERROR/.test(a)) narrative = rest ? `${a} ${rest}` : a;
     }
-    return { paren, narrative };
+    const tidy = h => lowerTld(h).replace(/<\/i>(\s+)<i>/g, '$1');
+    return { paren: tidy(paren), narrative: tidy(narrative) };
   }
 
   // Styles whose official CSL file doesn't apply a capitalisation rule its
@@ -157,9 +158,45 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
   // follow the local legal style for others — so Australian, UK and NZ Acts and
   // cases are written the AGLC way, as Australian university guides teach.
   const LEGAL_STYLE = /^(australian-guide-to-legal|oscola|bluebook|mcgill|new-zealand-law|cambridge-university-press-law)/;
-  const isUS = item => /^(US|USA|U\.S\.|United States)$/i.test(String(item['container-title'] || '')) || /United States Reports|Federal Reporter|Supreme Court Reporter|^U\.?S\.?$|^F\s?\d?d$|^S\s?Ct$/i.test(String(item['container-title-short'] || item['container-title'] || ''));
+  // US reporters: U.S., S. Ct., L. Ed. 2d, F., F.2d, F.3d, F.4th, F. Supp. 2d, F. App'x (with or without full stops)
+  const US_REPORTER = /^(U\.?\s?S\.?|S\.?\s?Ct\.?|L\.?\s?Ed\.?(\s?2d)?|F\.?(\s?(2d|3d|4th))?|F\.?\s?Supp\.?(\s?(2d|3d))?|F\.?\s?App(?:'|’)x|United States Reports|Federal Reporter|Supreme Court Reporter)$/i;
+  const isUS = item => /^(US|USA|U\.S\.|United States)$/i.test(String(item['container-title'] || '')) || US_REPORTER.test(String(item['container-title-short'] || item['container-title'] || '').trim());
   const esc = t => String(t).replace(/&/g, '&#38;').replace(/</g, '&#60;').replace(/>/g, '&#62;');
-  function localLegal(item) {
+  // Title case shouldn't touch a web address in a name: "Merriam-Webster.com Dictionary", not ".Com"
+  const lowerTld = t => String(t).replace(/(\p{L})\.(Com|Org|Net|Gov|Edu|Io|Ai)\b(?!\.\p{L})/gu, (m, a, b) => `${a}.${b.toLowerCase()}`);
+  // "Brown v. Board of Education, 347 U.S. 483 (1954)"; "Smith v. Jones, 123 F.3d 456 (9th Cir. 1997)"
+  function usCase(item, aglc) {
+    const year = item.issued?.['date-parts']?.[0]?.[0];
+    let rep = String(item['container-title-short'] || item['container-title'] || '');
+    let name = item.title || '';
+    let court = item.authority && !/^U\.?S\.?|Supreme Court/i.test(item.authority) ? item.authority : '';
+    if (aglc) { rep = rep.replace(/\.(?=\S)/g, '').replace(/\./g, '').replace(/\b(F)(\d)/, '$1 $2'); name = name.replace(/\sv\.\s/, ' v '); court = court.replace(/\./g, ''); }
+    const tail = `${item.volume ? `${item.volume} ` : ''}${rep}${item.page ? ` ${item.page}` : ''} (${court ? `${court}${aglc ? ',' : ''} ` : ''}${year || 'n.d.'})`;
+    return { html: `<i>${esc(name)}</i>, ${esc(tail)}`, text: `${name}, ${tail}` };
+  }
+  // AGLC 4 has no patent rule; Australian law schools treat a patent like a report:
+  // Lawrence Page, ‘Method for Node Ranking in a Linked Database’ (US Patent No 6,285,999, 4 September 2001)
+  function aglcPatent(item) {
+    const [y, mo, d] = item.issued?.['date-parts']?.[0] || [];
+    const FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const people = item.author || [];
+    const listed = people.map(n => n.literal || [n.family, n.given].filter(Boolean).join(', '));
+    const natural = people.map(n => n.literal || [n.given, n.family].filter(Boolean).join(' '));
+    const join = a => (a.length > 3 ? `${a[0]} et al` : a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a[0] || '');
+    const office = String(item.authority || '').replace(/\./g, '').replace(/^United States$/i, 'US');
+    const tail = ` (${[`${office ? `${office} ` : ''}Patent No ${item.number}`, [d, mo && FULL[mo - 1], y].filter(Boolean).join(' ')].filter(Boolean).join(', ')})`;
+    const title = `‘${titleCase(item.title || '')}’`;
+    const bib = `${listed.length ? `${join(listed.length > 1 ? [listed[0], ...natural.slice(1)] : listed)}, ` : ''}${title}${tail}`;
+    const note = `${natural.length ? `${join(natural)}, ` : ''}${title}${tail}`;
+    return { html: esc(bib), text: bib, note: esc(note) };
+  }
+
+  function localLegal(item, style) {
+    if (item.type === 'patent' && item.number && style && /^australian-guide-to-legal/.test(style.name)) return aglcPatent(item);
+    if (item.type === 'legal_case' && isUS(item) && item.title) {
+      if (style && /^(apa|chicago|turabian|bluebook)/.test(style.name)) return null; // these styles print US cases themselves
+      return usCase(item, style && /^australian-guide-to-legal/.test(style.name));
+    }
     if (!['legislation', 'bill', 'legal_case'].includes(item.type) || isUS(item)) return null;
     // A case known only by its neutral citation still prints as one: [1992] HCA 23
     if (!item.title && item.type === 'legal_case' && item.authority && item.number && item.issued) {
@@ -217,6 +254,20 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
     item = { ...item };
     // Journal articles are never cited with the journal's handling editor (Crossref lists them)
     if (item.type === 'article-journal') delete item.editor;
+    // nor are the section editors of news, magazine, blog or web pieces (The Conversation lists one)
+    if (['article-newspaper', 'article-magazine', 'post-weblog', 'webpage', 'post'].includes(item.type)) delete item.editor;
+    // "Wei-jie" -> "Wei-Jie" where the style uses initials, so it becomes W.-J. (APA) / WJ (Vancouver), not just W.
+    const fullNames = /^(modern-language|chicago|turabian|australian-guide-to-legal|oscola|mhra|new-harts|bluebook|mcgill|society-of-biblical)/.test(style.name);
+    if (!fullNames) for (const role of ['author', 'editor', 'translator', 'director', 'host', 'interviewer']) {
+      if (item[role]?.some(n => /-\p{Ll}/u.test(n.given || ''))) item[role] = item[role].map(n => n.given ? { ...n, given: n.given.replace(/-(\p{Ll})/gu, (m, c) => `-${c.toUpperCase()}`) } : n);
+    }
+    // IEEE: a book series without a volume number only adds stray punctuation
+    if (/^ieee/.test(style.name) && item['collection-title'] && !item['collection-number']) delete item['collection-title'];
+    // IEEE has no artwork form; the medium would land after the access date
+    if (/^ieee/.test(style.name) && item.type === 'graphic') delete item.medium;
+    // A conference named the same as its proceedings is printed once
+    const squash = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (item['event-title'] && item['container-title'] && (squash(item['container-title']).includes(squash(item['event-title'])) || squash(item['event-title']).includes(squash(item['container-title'])))) { delete item['event-title']; delete item.event; }
     // eLocators ("e0209899") are article numbers, not pages
     if (item.type === 'article-journal' && !item.number && /^e\d{3,}$/i.test(String(item.page || '').trim()) && (apa || mla)) { item.number = item.page; delete item.page; }
 
@@ -235,7 +286,8 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
 
     // AI chats (APA 2025: Company. (2025, October 2). Chat title [Generative AI chat]. Tool. URL)
     if (isAi(item)) {
-      if (!item.title) { item.title = item['container-title'] || 'Generative AI chat'; item.genre = 'Large language model'; delete item['container-title']; }
+      // No chat title: cite the tool itself — Company. (2025). ChatGPT (GPT-5) [Large language model]. URL
+      if (!item.title) { item.title = item['container-title'] || 'Generative AI'; item.genre = 'Large language model'; delete item['container-title']; if (apa) item.type = 'software'; }
       if (item.version && item['container-title'] && !item['container-title'].includes(item.version)) item['container-title'] = `${item['container-title']} (${item.version})`;
       // MLA 9: the prompt is the title, and the tool isn't an author
       if (mla) { delete item.author; if (item._prompt) item.title = item._prompt; }
@@ -251,7 +303,15 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
       if (item.type === 'thesis' && item.genre && !item.URL && !item.DOI && !item.archive && !/unpublished/i.test(item.genre)) item.genre = `Unpublished ${item.genre[0].toLowerCase()}${item.genre.slice(1)}`;
       // Wikipedia: the permanent link to the version you read (APA 7, 10.3)
       if (item._permalink) item.URL = item._permalink;
+      // APA 7 (10.16): museum artwork gives the museum's city, state and country, and [Painting] rather than the medium
+      if (item.type === 'graphic' && item._archivePlaceFull) item['archive-place'] = item._archivePlaceFull;
+      if (item.type === 'graphic' && item.genre && item.medium) delete item.medium;
+      // APA 7 (10.9): "(ISO Standard No. 45001:2018)", "(AS/NZS Standard No. 4360:2004)"
+      const std = item.type === 'standard' && String(item.number || '').match(/^((?:ISO|IEC|IEEE|AS|NZS|BS|EN|ASTM|ANSI|DIN)(?:\/(?:ISO|IEC|IEEE|NZS|TS|TR|ASTM|EN))*)\s+(\S.*)$/);
+      if (std && !/\bno\.?\s/i.test(item.number)) item.number = `${std[1]} Standard No. ${std[2]}`;
     }
+    // Software keeps its own spelling: pandas, ggplot2, scikit-learn
+    if (item.type === 'software' && /^\p{Ll}/u.test(String(item.title || '')) && !/<span/.test(item.title)) item.title = `<span class="nocase">${item.title}</span>`;
     if (mla) {
       if (['motion_picture', 'broadcast', 'song', 'webpage', 'post'].includes(item.type)) {
         if (MEDIA_LABEL.test(String(item.genre || '').trim())) delete item.genre;
@@ -259,6 +319,8 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
       }
       if (/^season \d+, episode \d+$/i.test(String(item.number || ''))) item.number = String(item.number).toLowerCase();
       if (item.type === 'graphic' && /^(painting|photograph|sculpture|drawing|artwork|print|image)$/i.test(String(item.genre || ''))) delete item.genre;
+      // A museum work seen online: Artist. Title. Year, Museum, City, URL (the medium would land after the access date)
+      if (item.type === 'graphic' && item.archive) delete item.medium;
       // MLA 9 gives a city only for newspapers that need one
       if (item.type !== 'article-newspaper') delete item['publisher-place'];
       if (item.publisher) item.publisher = mlaPress(item.publisher);
@@ -266,10 +328,45 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
       if (item.type === 'article-journal') { if (item.number && (!item.page || String(item.page) === String(item.number))) delete item.page; delete item.number; }
       if (/^wikipedia$/i.test(String(item['container-title'] || '')) && !item.publisher) item.publisher = 'Wikimedia Foundation';
     }
+    // Cite Them Right (2025): a web page is "Author (Year) Title of web page. Available at: URL" — no website name
+    if (/cite-them-right/.test(style.name) && item.type === 'webpage' && item['container-title']) delete item['container-title'];
+    if (/cite-them-right/.test(style.name)) {
+      // A standard: "International Organization for Standardization (2022) ISO/IEC 27001:2022 Information security…"
+      if (item.type === 'standard') { item.type = 'report'; if (item.number && item.title && !item.title.includes(item.number)) item.title = `${item.number} ${item.title}`; delete item.number; }
+      // A patent: "Fredericks, F. (2012) Vinyl cleaning tool. UK Intellectual Property Office Patent no. GB2468906. Available at: …"
+      if (item.type === 'patent' && item.number) { item.type = 'report'; item.genre = `${item.publisher ? `${item.publisher} ` : ''}Patent no.`; delete item.publisher; }
+      // A program online: "Author (Year) Title (Version) [Computer program]. Available at: URL" (title and label added after)
+      if (item.type === 'software' && item.URL) delete item.publisher;
+    }
+    if (/^(chicago|turabian)/.test(style.name)) {
+      // Chicago 14.235: Gogh, Vincent van. 1889. The Starry Night. Oil on canvas. Museum of Modern Art, New York.
+      if (item.type === 'graphic' && item.medium) delete item.genre;
+      // A standard is dated by its year: "2022. Title. ISO/IEC 27001:2022."
+      if (item.type === 'standard' && item.issued?.['date-parts']?.[0]?.[0]) item.issued = { 'date-parts': [[item.issued['date-parts'][0][0]]] };
+      // An unsigned online dictionary entry is listed under the publisher: Merriam-Webster. n.d. "Resilience." In Merriam-Webster.com Dictionary.
+      if (/^entry-(dictionary|encyclopedia)$/.test(item.type) && !item.author?.length && item.publisher && !style.isNote) { item.author = [{ literal: item.publisher }]; delete item.publisher; item.type = 'webpage'; }
+      // Software: "pandas. 2026. pandas. Version 3.1.2. GitHub."
+      if (item.type === 'software' && item.issued && !style.isNote) item.issued = { 'date-parts': [[item.issued['date-parts']?.[0]?.[0]].filter(Boolean)] };
+    }
+    // MLA 9: an organisation that wrote and published a report is listed once, as publisher
+    if (mla && ['report', 'document', 'dataset'].includes(item.type) && item.author?.length === 1 && item.author[0].literal && !item.publisher) { item.publisher = item.author[0].literal; delete item.author; }
     if (aglc) {
       // AGLC 4 r 7.15–7.16: the document type goes in brackets — (Web Page, 1 May 2024), (Blog Post, …), (X, …)
       if (item.type === 'webpage' && !item.genre) item.genre = 'Web Page';
       if (item.type === 'post-weblog' && !item.genre) item.genre = 'Blog Post';
+      // "(Catalogue No AUS 249, July 2024)", not "(No Cat. no. AUS 249 …)"
+      if (/^cat(alogue)?\.?\s*no\.?\s*/i.test(String(item.number || ''))) { item.genre ||= 'Catalogue'; item.number = String(item.number).replace(/^cat(alogue)?\.?\s*no\.?\s*/i, ''); }
+      // An encyclopedia entry with a named author reads like a chapter: ‘Entry’ in Editor (ed), Title (Publisher, edition, year)
+      if (/^entry/.test(item.type) && item.author?.length && !item.author[0].literal) item.type = 'chapter';
+      // r 7.6: Macquarie Dictionary (online at 1 May 2024) ‘word’ — the dictionary's name in title case
+      if (/^entry-(dictionary|encyclopedia)$/.test(item.type) && item['container-title']) item['container-title'] = lowerTld(titleCase(item['container-title']));
+      // A journal article is found by its DOI, not a database's landing page (PubMed, JSTOR)
+      if (item.type === 'article-journal' && item.DOI && /pubmed|ncbi\.nlm|jstor\.org|europepmc|semanticscholar|scholar\.google/i.test(item.URL || '')) item.URL = `https://doi.org/${String(item.DOI).replace(/^https?:\/\/(dx\.)?doi\.org\//, '')}`;
+      // Artworks and datasets online are internet materials (r 7.15): 'Title', Site (Painting, 1889) <URL>
+      if (item.type === 'graphic' && item.URL) { item.genre = item.genre || 'Artwork'; if (item.archive && !item['container-title']) item['container-title'] = item.archive; item.type = 'webpage'; delete item.medium; }
+      if (item.type === 'dataset' && item.URL && !item.number) { item.type = 'webpage'; item.genre = 'Web Page'; }
+      // No standards rule: cite like a report — Title (ISO/IEC 27001:2022, 25 October 2022)
+      if (item.type === 'standard') { item.type = 'report'; if (item.number) { item.genre = item.number; delete item.number; } }
       if (item.type === 'post') {
         item.genre = item['container-title'] || item.genre || 'Social Media Post';
         delete item['container-title'];
@@ -360,23 +457,29 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
   }
 
   function fixLegal(style, clean, entry, locator) {
-    if (LEGAL_STYLE.test(style.name)) return entry;
+    if (LEGAL_STYLE.test(style.name) && !(/^australian-guide-to-legal/.test(style.name) && clean.find(i => i.id === entry.id && ((i.type === 'legal_case' && isUS(i)) || (i.type === 'patent' && i.number))))) return entry;
     const item = clean.find(i => i.id === entry.id);
-    const legal = item && localLegal(item);
+    const legal = item && localLegal(item, style);
     if (!legal) return entry;
     const out = { ...entry };
     if (entry.html) {
       const margin = entry.html.match(/<div class="csl-left-margin">([\s\S]*?)<\/div>/);
-      out.html = margin ? `<div class="csl-entry"><div class="csl-left-margin">${margin[1]}</div><div class="csl-right-inline">${legal.html}.</div></div>` : `<div class="csl-entry">${legal.html}.</div>`;
-      out.text = `${margin ? `${decode(margin[1].replace(/<[^>]+>/g, ''))} ` : ''}${legal.text}.`;
+      const stop = /^australian-guide-to-legal/.test(style.name) ? '' : '.'; // AGLC bibliography entries have no full stop
+      out.html = margin ? `<div class="csl-entry"><div class="csl-left-margin">${margin[1]}</div><div class="csl-right-inline">${legal.html}${stop}</div></div>` : `<div class="csl-entry">${legal.html}${stop}</div>`;
+      out.text = `${margin ? `${decode(margin[1].replace(/<[^>]+>/g, ''))} ` : ''}${legal.text}${stop}`;
     }
     // Numbered styles keep their [1]; author-date and note styles cite the Act/case itself
     const numbered = /^\s*(<[^>]+>)*[[(]?\d+[\])]?(<\/[^>]+>)*\s*$/.test(entry.intext?.paren || '');
     if (!numbered) {
       // Cases: ", 20" or ", [42]"; Acts: " s 9"
       const pin = !locator ? '' : item.type === 'legal_case' ? `, ${locator}` : ` ${locator}`;
+      const us = item.type === 'legal_case' && isUS(item) && !/^australian-guide-to-legal/.test(style.name);
+      const year = item.issued?.['date-parts']?.[0]?.[0];
+      // US cases in text by name (MLA) or name and year (author-date styles), as Bluebook-based guides show
+      const short = `<i>${esc(item.title || '')}</i>${/^modern-language/.test(style.name) ? '' : year ? `, ${year}` : ''}${esc(pin)}`;
       out.intext = style.isNote
-        ? { paren: `${legal.html}${esc(pin)}.`, narrative: '' }
+        ? { paren: `${legal.note || legal.html}${esc(pin)}.`, narrative: '' }
+        : us ? { paren: `(${short})`, narrative: `<i>${esc(item.title || '')}</i>${!/^modern-language/.test(style.name) && year ? ` (${year})` : ''}` }
         : { paren: `(${legal.html}${esc(pin)})`, narrative: `${legal.html}${esc(pin)}` };
     }
     return out;
@@ -437,6 +540,9 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
         // Cite Them Right: a personal communication — OpenAI ChatGPT (2025) ChatGPT response to Jane Smith, 2 October.
         const t = `${[company, tool].filter(Boolean).join(' ')} (${y || 'no date'}) ${tool} response to ${raw._receiver || 'the author'}${d && mo ? `, ${d} ${FULL[mo - 1]}` : ''}.`;
         html = `<div class="csl-entry">${esc(t)}</div>`; text = t;
+      } else if (/^apa/.test(style.name) && !raw.title) {
+        // APA cites the tool's version as "(GPT-5)", not "(Version GPT-5)"
+        html = html.replace('(Version ', '('); text = text.replace('(Version ', '(');
       } else if (/^(chicago|turabian)/.test(style.name)) {
         // Chicago 18 (14.112): cited in a note or the text, not the bibliography
         const when = y ? `${mo ? `${FULL[mo - 1]} ${d ? `${d}, ` : ''}` : ''}${y}` : '';
@@ -462,30 +568,65 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
         if (dayMonth && !text.includes(dayMonth)) add(`, ${dayMonth}`);
       }
       if (raw.type === 'interview' && raw.interviewer?.length && !/Interviewed by/.test(text)) add(`Interviewed by ${raw.interviewer.map(person).join(' and ')}${dayMonth ? `, ${dayMonth}` : ''}`);
-      if (raw.type === 'graphic' && raw.archive && !text.includes(raw.archive)) add([raw.archive, raw['archive-place']].filter(Boolean).join(', '));
+      // Dali, S. (1958) Madonna [Oil on canvas]. Tate Gallery, London. Available at: … — the gallery comes before the link
+      if (raw.type === 'graphic' && raw.archive && !text.includes(raw.archive)) {
+        const where = [raw.archive, raw['archive-place']].filter(Boolean).join(', ');
+        if (text.includes(' Available at: ')) { html = html.replace(' Available at: ', ` ${esc(where)}. Available at: `); text = text.replace(' Available at: ', ` ${where}. Available at: `); }
+        else add(where);
+      }
       if (raw.type === 'patent' && raw.number && !text.includes(raw.number)) add(`${raw.authority ? `${raw.authority} ` : ''}Patent ${raw.number}`);
       if (raw.type === 'manuscript' && raw.archive && !text.includes(raw.archive)) add(`${raw.genre && !text.includes(raw.genre) ? `${raw.genre}. ` : ''}${[raw.archive, raw.archive_location].filter(Boolean).join(', ')}`);
     }
-    // MLA 9: "Patent no. AU2020104567", not a sentence starting "no."
-    if (/^modern-language/.test(style.name) && raw.type === 'patent') { html = html.replace('. no. ', '. Patent no. '); text = text.replace('. no. ', '. Patent no. '); }
-    // AGLC: a patent reads like a report — ‘Title’ (Authority, Number, Date)
-    if (/^australian-guide-to-legal/.test(style.name) && raw.type === 'patent' && raw.number) {
-      const [y, mo, d] = raw.issued?.['date-parts']?.[0] || [];
-      const FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-      const who = (raw.author || []).map(n => n.literal || [n.family, n.given].filter(Boolean).join(', ')).join(' and ');
-      const t = `${who ? `${who}, ` : ''}‘${titleCase(raw.title || '')}’ (${[raw.authority, `Patent No ${raw.number}`, [d, mo && FULL[mo - 1], y].filter(Boolean).join(' ')].filter(Boolean).join(', ')})`;
-      html = `<div class="csl-entry">${esc(t)}</div>`; text = t;
+    // Cite Them Right: pandas (2026) pandas (Version 3.1.2) [Computer program]. Available at: …
+    if (/cite-them-right/.test(style.name) && raw.type === 'software' && raw.title) {
+      const v = raw.version ? ` (Version ${raw.version})` : '';
+      const strip = t => String(t).replace(/<[^>]+>/g, '');
+      const t0 = strip(raw.title);
+      if (text.includes(`‘${t0}’`)) {
+        text = text.replace(`‘${t0}’.`, `${t0}${v} [Computer program].`).replace(`‘${t0}’`, `${t0}${v} [Computer program]`);
+        html = html.replace(/(?:‘|&#8216;)([\s\S]*?)(?:’|&#8217;)\./, `<i>$1</i>${esc(v)} [Computer program].`);
+      } else if (!text.includes('[Computer program]')) {
+        html = html.replace(/(<\/i>)\./, `$1${esc(v)} [Computer program].`); text = text.replace(`${t0}.`, `${t0}${v} [Computer program].`);
+      }
     }
+    // Chicago: "Version 3.1.2", not "V. 3.1.2"; the release date isn't part of a software entry
+    if (/^(chicago|turabian)/.test(style.name) && raw.type === 'software') {
+      const fix = t => t.replace(/\bV\. (?=\d)/, 'Version ').replace(/, released(?: [A-Z][a-z]+ \d{1,2}(?:, \d{4})?)?\./, '.');
+      html = fix(html); text = fix(text);
+    }
+    // IEEE: a date runs into "Accessed:" for some types ("Sep. 04, 2001 Accessed:")
+    if (/^ieee/.test(style.name)) { html = html.replace(/(\d{4}) (Accessed:|\[Online\])/, '$1. $2'); text = text.replace(/(\d{4}) (Accessed:|\[Online\])/, '$1. $2'); }
+    // IEEE: J. P. Wilkinson, "Nonlinear resonant circuit devices," U.S. Patent 3 624 125, Jul. 16, 1990.
+    if (/^ieee/.test(style.name) && raw.type === 'patent' && raw.number && !/patent/i.test(text.split(raw.number)[0].slice(-20))) {
+      const us = /^US/i.test(raw.number) || /united states|u\.s\./i.test(`${raw.authority || ''} ${raw.publisher || ''}`) || /\/patent\/US/i.test(raw.URL || '');
+      const n = us && /^[\d,]+$/.test(String(raw.number)) ? String(raw.number).replace(/,/g, ' ') : String(raw.number);
+      const lab = `${us ? 'U.S. Patent' : 'Patent'} ${n}`;
+      html = html.replace(`,” ${esc(raw.number)},`, `,” ${esc(lab)},`); text = text.replace(`,” ${raw.number},`, `,” ${lab},`);
+    }
+    // MLA 9: "Patent no. AU2020104567", not a sentence starting "no."; a bare US number reads "U.S. Patent 6,285,999"
+    if (/^modern-language/.test(style.name) && raw.type === 'patent') {
+      if (text.includes('. no. ')) { html = html.replace('. no. ', '. Patent no. '); text = text.replace('. no. ', '. Patent no. '); }
+      else if (raw.number) {
+        const us = /^US/i.test(raw.number) || /united states|u\.s\./i.test(`${raw.authority || ''} ${raw.publisher || ''}`) || /\/patent\/US/i.test(raw.URL || '');
+        const label = us && /^[\d,]+$/.test(String(raw.number)) ? 'U.S. Patent' : 'Patent';
+        const re = new RegExp(`(\\.\\s)(${String(raw.number).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})([,.])`);
+        html = html.replace(re, `$1${label} $2$3`); text = text.replace(re, `$1${label} $2$3`);
+      }
+    }
+    // Title case shouldn't touch a web address in a name: "Merriam-Webster.com Dictionary", not ".Com"
+    html = lowerTld(html); text = lowerTld(text);
+    // "<i>Corporations Act</i> <i>2001</i>" -> one italic run, so the space is italic too when pasted
+    html = html.replace(/<\/i>(\s+)<i>/g, '$1');
     // MLA 9 (5.96): URLs without http:// or https:// (DOIs keep https://doi.org/)
     if (/^modern-language/.test(style.name)) {
       const strip = s => s.replace(/\bhttps?:\/\/(?!(?:dx\.)?doi\.org\/)/g, '');
       html = strip(html); text = strip(text);
     }
-    // Cite Them Right: an article number goes where the pages would ("PLoS ONE, 14(1), e0209899"),
+    // Cite Them Right: an article number goes where the pages would ("Frontiers in Psychology, 11, article 1157"),
     // and an article with one is not a preprint
     if (/cite-them-right/.test(style.name) && item.type === 'article-journal' && item.number && !item.page) {
       const loc = item.volume ? `${item.volume}${item.issue ? `(${item.issue})` : ''}` : item.issue ? `(${item.issue})` : '';
-      const fix = s => { s = s.replace(' [Preprint]', ''); return loc && s.includes(`${loc}.`) ? s.replace(`${loc}.`, `${loc}, ${item.number}.`) : s; };
+      const fix = s => { s = s.replace(' [Preprint]', ''); return loc && s.includes(`${loc}.`) ? s.replace(`${loc}.`, `${loc}, article ${item.number}.`) : s; };
       html = fix(html); text = fix(text);
     }
     // APA 7 dates a Wikipedia entry by the version cited: (2019, December 4)
@@ -519,7 +660,7 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
     const want = ids.map(String).filter(id => byId.has(id));
     const engine = engineFor(style, code, clean);
     engine.setOutputFormat('html');
-    const legal = !LEGAL_STYLE.test(style.name) && want.some(id => localLegal(byId.get(id)));
+    const legal = !LEGAL_STYLE.test(style.name) && want.some(id => localLegal(byId.get(id), style));
     if (!legal || style.isNote) return { paren: cleanPin(engine.makeCitationCluster(want.map(id => ({ id })))), isNote: style.isNote };
     // Acts and cases written AGLC-style can't go through the style: join each citation
     const parts = want.map(id => fixLegal(style, clean, { id, intext: inText(engine, style, { id }, byId.get(id)) }).intext.paren.replace(/^\(|\)$/g, ''));
@@ -561,7 +702,7 @@ export function createFormatter({ CSL, getText, getServerStyle }) {
       if (!LEGAL_STYLE.test(style.name) && c.citationItems.length === 1) {
         const ci = c.citationItems[0];
         const item = holder.map.get(ci.id);
-        const legal = item && localLegal(item);
+        const legal = item && localLegal(item, style);
         if (legal && !/^\s*(<[^>]+>)*[[(]?\d+/.test(html)) {
           const prev = i > 0 && cits[i - 1].citationItems.length === 1 && cits[i - 1].citationItems[0].id === ci.id;
           const pin = !ci.locator ? '' : item.type === 'legal_case' ? `, ${ci.locator}` : ` ${ci.locator}`;

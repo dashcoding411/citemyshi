@@ -131,14 +131,26 @@ export function prune(o) {
 
 export async function lookupDoi(doi) {
   doi = doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
-  try {
+  const fromCrossref = async () => {
     const { message } = await getJSON(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
     const item = crossrefToCsl(message);
     if (item.DOI?.toLowerCase() === doi.toLowerCase()) { item.DOI = doi; item.URL = `https://doi.org/${doi}`; }
     return { ...item, accessed: today() };
+  };
+  try {
+    // One retry: a momentary Crossref hiccup shouldn't send a Crossref DOI down the fallback
+    try { return await fromCrossref(); } catch (e) { if (e.status === 404) throw e; await new Promise(r => setTimeout(r, 600)); return await fromCrossref(); }
   } catch (e) {
     // Non-Crossref DOIs (DataCite, mEDRA, …): content negotiation
     const csl = await getJSON(`https://doi.org/${encodeURI(doi)}`, { headers: { Accept: 'application/vnd.citationstyles.csl+json' } });
+    // Crossref now answers this with its own record format ("journal-article", raw author
+    // objects): treat it exactly like an API answer so the same clean-up applies
+    if (CROSSREF_TYPES[csl.type] || csl['reference-count'] != null || csl.indexed) {
+      const item = crossrefToCsl(csl);
+      if (item.DOI?.toLowerCase() === doi.toLowerCase()) item.DOI = doi;
+      item.URL = `https://doi.org/${item.DOI || doi}`;
+      return { ...item, accessed: today() };
+    }
     const item = {};
     const keep = ['type', 'title', 'author', 'editor', 'translator', 'container-title', 'publisher', 'publisher-place', 'volume', 'issue', 'page', 'DOI', 'URL', 'ISSN', 'ISBN', 'issued', 'genre', 'edition', 'number', 'language', 'abstract', 'version'];
     for (const k of keep) if (csl[k] != null) item[k] = csl[k];
@@ -186,7 +198,7 @@ function olAuthors(authors) {
 // edition, publisher, place and date of a particular ISBN; Crossref knows
 // academic books exactly as their publisher registered them; Google Books has
 // the cleanest titles and author lists when it answers.
-const EDITION_IN_TITLE = /[,:(\s-]+\(?((?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|revised|global|international|australian(?: and new zealand)?|updated|expanded)\s+(?:edition|ed\.?)(?:,?\s+global edition)?)\)?\s*$/i;
+const EDITION_IN_TITLE = /[,:(\s-]+\(?((?:\d+(?:st|nd|rd|th)(?:\s+anniversary)?|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|revised|global|international|australian(?: and new zealand)?|updated|expanded)\s+(?:edition|ed\.?)(?:,?\s+global edition)?)\)?\s*$/i;
 function splitEdition(title) {
   const m = String(title || '').match(EDITION_IN_TITLE);
   return m ? [title.slice(0, m.index).trim(), m[1]] : [title, undefined];
@@ -234,6 +246,17 @@ export async function lookupIsbn(isbn) {
       const by = ed?.by_statement || data.by_statement;
       if (/^edited by\s/i.test(by)) item.editor = by.replace(/^edited by\s+/i, '').split(/\s*(?:,|\band\b|&)\s*/).map(olName).filter(plausibleName);
       else item.author = [olName(by.split(/[,;]/)[0])].filter(plausibleName);
+    }
+    // "Fyodor Dostoyevsky ; translated with an introduction and notes by David McDuff." — the
+    // edition's own wording beats the catalogue's spelling ("Fiódor Dostoievski"), and names the translator
+    const by = String(ed?.by_statement || data?.by_statement || '');
+    const tr = by.match(/translated(?:\s+(?:with an introduction|and edited|and with an introduction)[^]*?)?\s+by\s+([^;.]+?)(?:\s*(?:;|\.|,?\s+with)|$)/i);
+    if (tr) item.translator = tr[1].split(/\s*(?:,|\band\b|&)\s*/).map(olName).filter(plausibleName);
+    const byAuthor = by.split(/\s*;\s*/)[0].replace(/^by\s+/i, '').trim();
+    if (byAuthor && item.author?.length === 1 && !/translat|edit/i.test(byAuthor) && /^[\p{L}.' -]+$/u.test(byAuthor)) {
+      const n = olName(byAuthor);
+      const sameish = a => a?.family && n?.family && a.family.slice(0, 4).toLowerCase() === n.family.slice(0, 4).toLowerCase();
+      if (n?.family && sameish(item.author[0])) item.author = [n];
     }
     item.publisher = ed?.publishers?.[0] || data?.publishers?.[0]?.name || g.publisher;
     item['publisher-place'] = ed?.publish_places?.[0] || data?.publish_places?.[0]?.name;

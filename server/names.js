@@ -96,7 +96,14 @@ export function splitAuthors(raw) {
   return parts.filter(p => !SUFFIXES.test(p) && !isCredential(p));
 }
 
-const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+  // Spanish, French, German, Italian, Portuguese, Dutch (first three letters, accents removed)
+  ene: 1, abr: 4, ago: 8, dic: 12, janv: 1, fev: 2, mars: 3, avr: 4, mai: 5, juin: 6, juil: 7, aou: 8, dez: 12, mrz: 3, maer: 3, okt: 10,
+  gen: 1, mag: 5, giu: 6, lug: 7, set: 9, ott: 10, fevr: 2, mrt: 3, mei: 5, janeiro: 1, fevereiro: 2, marco: 3, maio: 5, junho: 6, julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12,
+  enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12,
+  janvier: 1, fevrier: 2, avril: 4, juillet: 7, aout: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12,
+  januar: 1, februar: 2, maerz: 3, marz: 3, juni: 6, juli: 7, oktober: 10, dezember: 12, gennaio: 1, febbraio: 2, aprile: 4, maggio: 5, giugno: 6, luglio: 7, settembre: 9, ottobre: 10, dicembre: 12 };
+const monthOf = w => { const k = w.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\.$/, ''); return MONTHS[k] || MONTHS[k.slice(0, 3)]; };
 
 // Returns CSL date object { 'date-parts': [[y, m, d]] } or null
 export function parseDate(raw, { dayFirst = false } = {}) {
@@ -114,6 +121,9 @@ export function parseDate(raw, { dayFirst = false } = {}) {
   }
   if ((m = s.match(/^(\d{4})(\d{2})(\d{2})$/))) return mk(+m[1], +m[2], +m[3]);
   if ((m = s.match(/^(\d{4})$/))) return mk(+m[1]);
+  // "12 de octubre de 2023", "12 octobre 2023", "12. Oktober 2023"
+  const foreign = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/\b(\d{1,2})\.?\s+(?:de\s+)?([a-z]{3,10})\.?\s+(?:de\s+)?(\d{4})\b/);
+  if (foreign && monthOf(foreign[2]) && !MONTHS[foreign[2].slice(0, 3)] !== undefined) { const mo = monthOf(foreign[2]); if (mo) return mk(+foreign[3], mo, +foreign[1]); }
   // "January 2, 2020" / "Jan 2 2020" / "2 January 2020" / "January 2020"
   const lower = s.toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, '$1');
   if ((m = lower.match(/\b([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/)) && MONTHS[m[1].slice(0, 3)]) return mk(+m[3], MONTHS[m[1].slice(0, 3)], +m[2]);
