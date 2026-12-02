@@ -96,3 +96,13 @@ test('museum artworks and ISO standards read from their pages', () => {
   assert.equal(iso.item.number, 'ISO/IEC 27001:2022');
   assert.equal(iso.item.title, 'Information security, cybersecurity and privacy protection — Information security management systems — Requirements');
 });
+
+test('a page that can’t be read: a guess from the link, never the site name as the title', async () => {
+  const { fromUrlOnly } = await import('../server/extract.js');
+  const a = fromUrlOnly('https://www.aihw.gov.au/reports/australias-health/australias-health-2024-in-brief');
+  assert.equal(a.title, 'Australia’s health 2024 in brief');
+  assert.deepEqual(a.author, [{ literal: 'Australian Institute of Health and Welfare' }]);
+  const m = fromUrlOnly('https://www.moma.org/collection/works/79802');
+  assert.equal(m.title, undefined);
+  assert.equal(m['container-title'], 'Museum of Modern Art');
+});

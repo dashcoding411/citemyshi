@@ -81,7 +81,8 @@ const ORGS = {
   'pewresearch.org': 'Pew Research Center', 'brookings.edu': 'Brookings Institution', 'rand.org': 'RAND Corporation', 'kff.org': 'KFF',
   'mckinsey.com': 'McKinsey & Company', 'deloitte.com': 'Deloitte', 'pwc.com': 'PwC', 'kpmg.com': 'KPMG', 'msf.org': 'Médecins Sans Frontières',
   'oxfam.org': 'Oxfam International', 'savethechildren.org': 'Save the Children', 'wwf.org.au': 'WWF-Australia', 'unaids.org': 'UNAIDS',
-  'iso.org': 'International Organization for Standardization', 'standards.org.au': 'Standards Australia', 'ieee.org': 'IEEE', 'worldbank.org': 'World Bank'
+  'iso.org': 'International Organization for Standardization', 'standards.org.au': 'Standards Australia', 'ieee.org': 'IEEE', 'worldbank.org': 'World Bank',
+  'health.gov.au': 'Australian Government Department of Health, Disability and Ageing'
 };
 // Site names that differ from the organisation behind them
 const SITE_OVERRIDES = { 'betterhealth.vic.gov.au': 'Better Health Channel', 'nhs.uk': 'NHS', 'healthdirect.gov.au': 'Healthdirect',
@@ -904,19 +905,24 @@ function extractFromPdf(buf, url) {
   };
 }
 
-function fromUrlOnly(url) {
+export function fromUrlOnly(url) {
   const u = new URL(url);
   const slug = u.pathname.split('/').filter(Boolean).pop() || '';
   // Skip IDs ("syc-20371444", "tt6751668", "1f7b2rf2y", "-a64152b37c35", "-20210809-p58h3v")
   const segs = u.pathname.split('/').filter(Boolean).map(x => decodeURIComponent(x).replace(/\.(html?|php|aspx?)$/i, ''));
   const wordy = (x, i) => (x.match(/[a-z]{3,}/gi) || []).length >= (i === 0 ? 1 : 2) && /[a-z]{4,}/i.test(x) && !/^(syc|tt|nm)-?\d+$/i.test(x) && !/^(index|default|home|page|article|title|news|story)$/i.test(x);
   const pick = [...segs].reverse().find(wordy) || segs[segs.length - 1] || '';
-  const title = pick.replace(/-(?=[a-z0-9]*\d)[a-z0-9]{6,}$/i, '').replace(/-\d{8}-p[0-9a-z]{5}$/i, '').replace(/[-_+]+/g, ' ').replace(/\b\d{5,}\b/g, '').replace(/\b(19|20)\d\d \d\d \d\d\b/, '').trim();
+  const title = pick.replace(/-(?=[a-z0-9]*\d)[a-z0-9]{6,}$/i, '').replace(/-\d{8}-p[0-9a-z]{5}$/i, '').replace(/[-_+]+/g, ' ').replace(/\b\d{5,}\b/g, '').replace(/\b(19|20)\d\d \d\d \d\d\b/, '').trim()
+    // Links drop apostrophes: "australias-health" -> "Australia’s health"
+    .replace(/\b(australia|new zealand|britain|canada|children|women|men|people|today|everyone)s\b/gi, '$1’s');
+  const org = ORGS[hostKey(hostOf(url), ORGS)];
   const date = u.pathname.match(/\/(20\d\d|19\d\d)\/(\d{1,2})\/(\d{1,2})\//);
   return prune({
     // No words in the link (".../works/79802"): leave the title for the student rather than repeat the site's name
     type: hostKey(hostOf(url), NEWS_HOSTS) ? 'article-newspaper' : hostKey(hostOf(url), MAGAZINE_HOSTS) ? 'article-magazine' : 'webpage', title: title && /[a-z]{3,}/i.test(title) ? capitaliseNames(title) : undefined,
-    'container-title': siteNameFor(url), URL: cleanUrl(url), accessed: today(),
+    'container-title': org && !hostKey(hostOf(url), NEWS_HOSTS) ? org : siteNameFor(url), URL: cleanUrl(url), accessed: today(),
+    // A government or organisation site is its own author (APA 9.11)
+    author: org && !hostKey(hostOf(url), NEWS_HOSTS) ? [{ literal: org }] : undefined,
     issued: date ? parseDate(`${date[1]}-${date[2]}-${date[3]}`) : undefined,
   });
 }
