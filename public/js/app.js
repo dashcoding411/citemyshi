@@ -50,7 +50,7 @@ function renderSidebar() {
   const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
 
   $('#sidebar').innerHTML = `
-    <a class="brand" href="/"><span class="wordmark">citemyshi<span class="dot">.</span></span></a>
+    <a class="brand" href="/"><span class="wordmark">citemyshi<span class="dot">.</span></span><span class="by">by mesh</span></a>
     <div class="side-actions">
       <button class="btn btn-primary" data-new-project>${icon('plus')} New project</button>
       <button class="btn" data-new-folder title="New folder" aria-label="New folder">${icon('folderPlus')}</button>

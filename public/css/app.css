@@ -95,6 +95,7 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .brand { display: flex; align-items: baseline; padding: 20px 20px 18px; text-decoration: none; color: var(--text); }
 .brand .wordmark { font-family: var(--serif); font-size: 23px; font-weight: 500; letter-spacing: -.02em; line-height: 1; }
 .brand .wordmark .dot { color: var(--accent); }
+.brand .by { margin-left: 8px; font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
 .brand-mark, .brand small { display: none; }
 .side-actions { display: flex; gap: 6px; padding: 0 12px 12px; }
 .side-actions .btn-primary { flex: 1; justify-content: flex-start; background: var(--surface); color: var(--text); border-color: var(--border); }
